@@ -451,6 +451,72 @@ describe('LobeMinimaxAI - handlePayload', () => {
     expect(result.thinking).toBeUndefined();
   });
 
+  it('uses the M4 output cap, fixed sampling and official thinking history field', () => {
+    const result = handlePayload({
+      frequency_penalty: 1,
+      max_tokens: 524_288,
+      messages: [
+        { content: 'hi', role: 'user' },
+        { content: 'answer', reasoning: { content: 'thought' }, role: 'assistant' },
+        { content: 'follow up', role: 'user' },
+      ],
+      model: 'MiniMax-M4',
+      presence_penalty: 1,
+      reasoning_effort: 'xhigh',
+      temperature: 0.4,
+      thinking: { type: 'disabled' },
+      top_p: 0.2,
+    } as any);
+
+    expect(result).toMatchObject({
+      max_completion_tokens: 262_144,
+      reasoning_effort: 'xhigh',
+      reasoning_split: true,
+      stream: true,
+    });
+    expect(result.messages[1]).toEqual({
+      content: 'answer',
+      reasoning_content: 'thought',
+      role: 'assistant',
+    });
+    for (const field of [
+      'frequency_penalty',
+      'presence_penalty',
+      'temperature',
+      'thinking',
+      'top_p',
+    ]) {
+      expect(result).not.toHaveProperty(field);
+    }
+  });
+
+  it('preserves separate M4 thinking when converting a non-streaming response', async () => {
+    const stream = await openAIParams.chatCompletion.handleTransformResponseToStream({
+      choices: [
+        {
+          finish_reason: 'stop',
+          index: 0,
+          message: {
+            content: 'answer',
+            reasoning_content: 'thought',
+            role: 'assistant',
+          },
+        },
+      ],
+      created: 1,
+      id: 'm4-reply',
+      model: 'MiniMax-M4',
+      object: 'chat.completion',
+    } as any);
+
+    const reader = stream.getReader();
+    expect((await reader.read()).value?.choices[0].delta).toMatchObject({
+      content: null,
+      reasoning_content: 'thought',
+    });
+    expect((await reader.read()).value?.choices[0].delta.content).toBe('answer');
+  });
+
   it('passes through MiniMax-M3 multimodal user content', () => {
     const content = [
       { text: 'describe this media', type: 'text' },
@@ -547,6 +613,29 @@ describe('LobeMinimaxAnthropicAI - handlePayload', () => {
     expect((result as any).output_config).toEqual({ effort: 'xhigh' });
     expect(result.temperature).toBeUndefined();
     expect(result.thinking).toBeUndefined();
+  });
+
+  it('uses the M4 recommended output limit and adaptive-thinking default for Anthropic', async () => {
+    const result = await handleAnthropicPayload(
+      {
+        messages: [
+          { content: 'system', role: 'system' },
+          { content: 'hi', role: 'user' },
+        ],
+        model: 'MiniMax-M4',
+        reasoning_effort: 'none',
+        temperature: 0.4,
+        thinking: { type: 'disabled' },
+        top_p: 0.2,
+      } as any,
+      {} as any,
+    );
+
+    expect(result).toMatchObject({ max_tokens: 131_072, output_config: { effort: 'max' } });
+    expect(result.thinking).toEqual({ type: 'adaptive' });
+    expect(result.temperature).toBeUndefined();
+    expect(result.top_p).toBeUndefined();
+    expect(JSON.stringify(result)).not.toContain('cache_control');
   });
 
   it('converts assistant reasoning history to Anthropic thinking blocks', async () => {
