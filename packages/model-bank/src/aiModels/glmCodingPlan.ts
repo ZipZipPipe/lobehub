@@ -26,7 +26,7 @@ const glmCodingPlanChatModels: AIChatModelCard[] = [
     organization: 'Zhipu',
     releasedAt: '2026-08-30',
     settings: {
-      extendParams: ['glm5_3ReasoningEffort'],
+      reasoningEffort: { controlsThinking: true, default: 'max', levels: ['low', 'high', 'max'] },
     },
     type: 'chat',
   },
@@ -47,7 +47,7 @@ const glmCodingPlanChatModels: AIChatModelCard[] = [
     organization: 'Zhipu',
     releasedAt: '2026-08-14',
     settings: {
-      extendParams: ['glm5_3ReasoningEffort'],
+      reasoningEffort: { controlsThinking: true, default: 'max', levels: ['low', 'high', 'max'] },
     },
     type: 'chat',
   },

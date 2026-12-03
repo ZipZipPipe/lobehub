@@ -8,7 +8,6 @@ import {
   CodeXmlIcon,
   CreditCard,
   Database,
-  EllipsisIcon,
   Gift,
   Info,
   KeyIcon,
@@ -59,8 +58,6 @@ export const useCategory = (): CategoryGroup[] => {
   const { hideDocs, showApiKeyManage, showProvider } = useServerConfigStore(featureFlagsSelectors);
   const enableBusinessFeatures = useServerConfigStore(serverConfigSelectors.enableBusinessFeatures);
   const codingPlansTab = useCodingPlansTab();
-  // Advanced only holds gateway mode on mobile; without it the page is empty.
-  const enableGatewayMode = useServerConfigStore(serverConfigSelectors.enableGatewayMode);
   const enableOAuthApps = useUserStore(labPreferSelectors.enableOAuthApps);
 
   return useMemo(() => {
@@ -85,17 +82,19 @@ export const useCategory = (): CategoryGroup[] => {
     const subscription: CategoryItem[] = enableBusinessFeatures
       ? [
           makeItem({ icon: Map, key: SettingsTabs.Plans, label: t('subscription:tab.plans') }),
-          makeItem({
-            icon: ChartPieIcon,
-            key: SettingsTabs.Usage,
-            label: t('subscription:tab.usage'),
-          }),
+          // An optional business tab, sold alongside the subscription: listed
+          // only where its slot supplies a label.
           codingPlansTab &&
             makeItem({
               icon: CodeXmlIcon,
               key: SettingsTabs.CodingPlans,
               label: codingPlansTab.label,
             }),
+          makeItem({
+            icon: ChartPieIcon,
+            key: SettingsTabs.Usage,
+            label: t('subscription:tab.usage'),
+          }),
           makeItem({
             icon: CreditCard,
             key: SettingsTabs.Billing,
@@ -131,12 +130,6 @@ export const useCategory = (): CategoryGroup[] => {
 
     const system: CategoryItem[] = [
       makeItem({ icon: Database, key: SettingsTabs.Storage, label: t('setting:tab.storage') }),
-      enableGatewayMode &&
-        makeItem({
-          icon: EllipsisIcon,
-          key: SettingsTabs.Advanced,
-          label: t('setting:tab.advanced'),
-        }),
       showApiKeyManage &&
         makeItem({ icon: KeyIcon, key: SettingsTabs.APIKey, label: t('auth:tab.apikey') }),
       enableOAuthApps &&
@@ -167,7 +160,6 @@ export const useCategory = (): CategoryGroup[] => {
     showApiKeyManage,
     showProvider,
     enableOAuthApps,
-    enableGatewayMode,
     navigate,
   ]);
 };

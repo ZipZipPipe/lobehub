@@ -4,8 +4,13 @@ import {
   type AgentCredentialSpawnEnv,
   defaultAgentCredentialRootDir,
   resolveAgentCredentialSpawnEnv,
+  resolveRunCredentialSpawnEnv,
 } from '@lobechat/device-control/agent-credentials';
 import { resolveClaudeAccountSpawnEnv } from '@lobechat/device-control/claude-code-account-routing';
+import {
+  checkCodexAccountRouting,
+  readDefaultCodexIdentity,
+} from '@lobechat/device-control/codex-account-routing';
 import type { AgentRunRequestMessage } from '@lobechat/device-gateway-client';
 import { buildClaudeCodeEntrypointEnv } from '@lobechat/heterogeneous-agents/protocol';
 import { app as electronApp } from 'electron';
@@ -37,17 +42,34 @@ export interface GatewayAgentRunDeps {
   >;
   /** Gateway-run processes by operationId, so `cancelHeteroTask` can kill them. */
   platformTasks: Map<string, PlatformTaskEntry>;
+  /** The Codex login this desktop spawns with. Defaults to `$CODEX_HOME`, else `~/.codex`; tests inject it. */
+  readCodexIdentity?: () => Promise<{ externalAccountId?: string } | null>;
   /**
    * The provider credential a server installed on this machine, as spawn env.
    * Defaults to the store `lh connect` shares; tests inject it.
    */
   resolveAgentCredential?: (agentType: string) => Promise<AgentCredentialSpawnEnv>;
+  /**
+   * The credential the server sent with this run, as spawn env (`none` when
+   * it sent none or the agent is not Claude Code). Tests inject it.
+   */
+  resolveRunCredential?: (
+    agentType: string,
+    runCredential: AgentRunRequestMessage['runCredential'],
+  ) => Promise<AgentCredentialSpawnEnv>;
 }
 
+const credentialStore = () => ({
+  rootDir: defaultAgentCredentialRootDir(electronApp.getPath('home')),
+});
+
 const resolveInstalledCredential = (agentType: string) =>
-  resolveAgentCredentialSpawnEnv(agentType, {
-    rootDir: defaultAgentCredentialRootDir(electronApp.getPath('home')),
-  });
+  resolveAgentCredentialSpawnEnv(agentType, credentialStore());
+
+const resolveRequestRunCredential = (
+  agentType: string,
+  runCredential: AgentRunRequestMessage['runCredential'],
+) => resolveRunCredentialSpawnEnv(agentType, runCredential, credentialStore());
 
 const NO_CREDENTIAL: AgentCredentialSpawnEnv = { kind: 'none' };
 
@@ -95,20 +117,36 @@ export const executeGatewayAgentRun = async (
       return { reason: 'Missing operation token', status: 'rejected' };
     }
 
-    // Same precedence as `lh connect`: an installed credential wins over the
-    // desktop's own logins and account routing; an expired or unreadable one
-    // rejects the run instead of falling back to another login.
-    // Only agents that accept an installed credential look one up.
+    // Same precedence as `lh connect`: a credential the server sent with this
+    // run, then one it installed, wins over the desktop's own logins and
+    // account routing; an expired or unreadable one rejects the run instead of
+    // falling back to another login. The run credential never leaves memory
+    // and the child's env. Only agents that accept a credential look one up.
+    const fromRun = await (deps.resolveRunCredential ?? resolveRequestRunCredential)(
+      request.agentType,
+      request.runCredential,
+    );
     const credential =
-      request.agentType === 'claude-code' || request.agentType === 'codex'
-        ? await (deps.resolveAgentCredential ?? resolveInstalledCredential)(request.agentType)
-        : NO_CREDENTIAL;
+      fromRun.kind !== 'none'
+        ? fromRun
+        : request.agentType === 'claude-code' || request.agentType === 'codex'
+          ? await (deps.resolveAgentCredential ?? resolveInstalledCredential)(request.agentType)
+          : NO_CREDENTIAL;
     if (credential.kind === 'reject') return { reason: credential.reason, status: 'rejected' };
 
     const account =
       credential.kind === 'spawn'
         ? { env: credential.env, kind: 'spawn' as const }
-        : await resolveClaudeAccountEnv(heterogeneousAgentCtr, request);
+        : request.agentType === 'codex'
+          ? await checkCodexAccountRouting(request.codexAccountRouting, {
+              readIdentity:
+                deps.readCodexIdentity ?? (() => readDefaultCodexIdentity({ ...process.env })),
+            }).then((check) =>
+              check.kind === 'spawn'
+                ? { env: {}, kind: 'spawn' as const, unsetEnv: check.unsetEnv }
+                : check,
+            )
+          : await resolveClaudeAccountEnv(heterogeneousAgentCtr, request);
     if (account.kind === 'reject') return { reason: account.reason, status: 'rejected' };
 
     // The embedded CLI handles spawn -> adapt -> BatchIngester ->
@@ -122,7 +160,13 @@ export const executeGatewayAgentRun = async (
           ? buildClaudeCodeEntrypointEnv(request.claudeCodeEntrypoint)
           : {}),
       },
-      accountUnsetEnv: credential.kind === 'spawn' ? credential.unsetEnv : undefined,
+      // A credential's own conflicts, or the API keys a pool-routed Codex run must not inherit.
+      accountUnsetEnv:
+        credential.kind === 'spawn'
+          ? credential.unsetEnv
+          : 'unsetEnv' in account
+            ? [...account.unsetEnv]
+            : undefined,
       agentId: request.agentId,
       agentType: request.agentType,
       assistantMessageId: request.assistantMessageId,
@@ -138,6 +182,7 @@ export const executeGatewayAgentRun = async (
       resumeSessionId: request.resumeSessionId,
       serverUrl,
       systemContext: request.systemContext,
+      systemPrompt: request.systemPrompt,
       topicId: request.topicId,
       workspaceId: request.ingestWorkspaceId ?? request.workspaceId,
       // Register the spawned CLI process so `cancelHeteroTask` (sent by the

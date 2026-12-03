@@ -15,7 +15,6 @@ const webContext: SettingsSearchContext = {
   enableBusinessFeatures: true,
   enableChannels: false,
   enableComposio: true,
-  enableGatewayMode: true,
   enableSTT: true,
   hasEmail: true,
   hideDocs: false,
@@ -103,6 +102,12 @@ describe('settings search index', () => {
     expect(SETTINGS_SEARCH_ITEMS.some((item) => item.anchor === 'notification-inbox')).toBe(true);
   });
 
+  it('indexes the restored TTS setting when it is enabled', () => {
+    const item = SETTINGS_SEARCH_ITEMS.find((entry) => entry.anchor === 'service-model-tts')!;
+    expect(item.visible?.(webContext)).toBe(true);
+    expect(item.visible?.({ ...webContext, enableSTT: false })).toBe(false);
+  });
+
   it('keeps an English floor for labs and oauth apps tabs', () => {
     expect(TAB_SEARCH_EN_KEYWORDS[SettingsTabs.Labs]).toContain('experiment');
     expect(TAB_SEARCH_EN_KEYWORDS[SettingsTabs.OAuthApps]).toContain('oauth');
@@ -117,7 +122,7 @@ describe('settings search index', () => {
       expect.arrayContaining(['api', 'model provider', 'language model', 'custom provider']),
     );
     expect(TAB_SEARCH_EN_KEYWORDS[SettingsTabs.ServiceModel]).toEqual(
-      expect.arrayContaining(['search', 'tts settings']),
+      expect.arrayContaining(['search', 'model assignment']),
     );
     expect(TAB_SEARCH_EN_KEYWORDS[SettingsTabs.Storage]).toEqual(
       expect.arrayContaining(['knowledge base']),

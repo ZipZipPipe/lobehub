@@ -1,9 +1,16 @@
 'use client';
 
+import { isManagedCloudDevice, isWakeableManagedDevice } from '@lobechat/types';
 import { Flexbox, Icon, Popover, Tooltip } from '@lobehub/ui';
 import { cssVar } from '@lobehub/ui/stylex/cssVar.stylex';
 import * as stylex from '@stylexjs/stylex';
-import { ChevronDownIcon, PlusIcon, SettingsIcon, SparklesIcon } from 'lucide-react';
+import {
+  ChevronDownIcon,
+  PlusIcon,
+  SettingsIcon,
+  SparklesIcon,
+  TriangleAlertIcon,
+} from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -17,6 +24,7 @@ import { useCanManageProject } from '@/features/Projects/useCanManageProject';
 import { openAddDirectoryModal } from '@/features/Projects/WorkingDirectories/AddDirectoryModal';
 import { useProjectExecutionEnvironments } from '@/features/Projects/WorkingDirectories/useProjectExecutionEnvironments';
 import { useWorkspaceAwareNavigate } from '@/features/Workspace/useWorkspaceAwareNavigate';
+import { type OwnDeviceNotice, ownDeviceNoticeKey } from '@/helpers/agentOwnDevice';
 import { useAgentStore } from '@/store/agent';
 import { agentByIdSelectors } from '@/store/agent/selectors';
 import { useDeviceList } from '@/store/device';
@@ -27,6 +35,7 @@ import {
 } from '@/store/projectWorkingDirectory';
 
 import DeviceDetailPopover from './DeviceDetailPopover';
+import { type DeviceSwitcherPlacement } from './deviceSwitcherPlacement';
 import OptionRow from './OptionRow';
 import {
   isProjectSandboxRowDisabled,
@@ -77,13 +86,22 @@ interface ProjectDeviceSwitcherProps {
    * whichever runner the project's order picks — the sandbox or `directoryId`
    * as passed — and the row names it, so the person still sees where.
    */
-  auto?: { active: boolean; onSelect: () => void };
+  auto?: {
+    active: boolean;
+    /**
+     * What Auto tells about the agent's own device: it starts there in the
+     * agent's own working directory, or the device is offline — so the send
+     * runs in the sandbox, or is refused (a device-only agent).
+     */
+    notice?: OwnDeviceNotice;
+    onSelect: () => void;
+  };
   directories: ProjectDirectory[];
   directoryId?: string;
   /** Picked another device's project directory; absent when folders can't be picked here. */
   onSelect?: (target: ProjectDeviceTarget) => void;
   /** Where the menu opens; above the chip by default, as under a chat input. */
-  placement?: 'bottomRight' | 'topLeft';
+  placement?: DeviceSwitcherPlacement;
   /** The project whose execution environments are offered, in its priority order. */
   projectId?: string;
   /**
@@ -154,14 +172,32 @@ const ProjectDeviceSwitcher = ({
 
   const isCurrent = (target: ProjectDeviceTarget) =>
     !!target.device && isCurrentMachineDevice(target.device, currentMachine);
+  const isTargetWakeable = (target: ProjectDeviceTarget) =>
+    !!target.device && isWakeableManagedDevice(target.device);
   // The project's order stays; offline devices fold away at the end unless one is the pick.
   const isFolded = (target: ProjectDeviceTarget) =>
-    !target.online && !target.onlineUnknown && !target.active;
+    !target.online && !target.onlineUnknown && !target.active && !isTargetWakeable(target);
   const offlineTargets = targets.filter(isFolded);
 
   // On the automatic choice, every runner row is a pick of its own, the one
   // it resolves to included: picking it pins the conversation there.
   const autoActive = !!auto?.active;
+  // Said only while Auto decides: a hand pick runs where it was picked.
+  const notice = autoActive ? auto?.notice : undefined;
+  const noticeDevice =
+    notice && 'deviceId' in notice
+      ? devices?.find((item) => item.deviceId === notice.deviceId)
+      : undefined;
+  const noticeText = notice
+    ? t(ownDeviceNoticeKey(notice), {
+        device:
+          noticeDevice?.friendlyName ||
+          noticeDevice?.hostname ||
+          ('deviceId' in notice ? notice.deviceId : ''),
+        ns: 'project',
+      })
+    : undefined;
+  const noticeBlocked = !!notice && 'blocked' in notice && notice.blocked;
   const handleSelect = (target: ProjectDeviceTarget) => {
     setOpen(false);
     if (!target.active || autoActive) onSelect?.(target);
@@ -188,12 +224,13 @@ const ProjectDeviceSwitcher = ({
   ) : null;
 
   const renderTarget = (target: ProjectDeviceTarget) => {
-    const selectable = !!onSelect && target.online && target.allowed;
+    const wakeable = isTargetWakeable(target);
+    const isCloud = !!target.device && isManagedCloudDevice(target.device);
+    const selectable = !!onSelect && (target.online || wakeable) && target.allowed;
     const row = (
       <OptionRow
         active={target.active && !autoActive}
         disabled={!selectable}
-        icon={<ExecutionTargetIcon devicePlatform={target.directory.platform} target={'device'} />}
         key={target.directory.id}
         label={target.label}
         desc={
@@ -205,6 +242,8 @@ const ProjectDeviceSwitcher = ({
                   offlineLabel={t('heteroAgent.executionTarget.offline')}
                   online={target.online}
                   onlineLabel={t('heteroAgent.executionTarget.online')}
+                  sleeping={wakeable}
+                  sleepingLabel={t('heteroAgent.executionTarget.wakesWhenUsed')}
                   unknown={target.onlineUnknown}
                   unknownLabel={t('heteroAgent.executionTarget.presenceChecking')}
                 />
@@ -213,6 +252,13 @@ const ProjectDeviceSwitcher = ({
           ) : (
             <span {...stylex.props(styles.desc)}>{t('heteroAgent.executionTarget.fixedTip')}</span>
           )
+        }
+        icon={
+          <ExecutionTargetIcon
+            devicePlatform={target.directory.platform}
+            isCloud={isCloud}
+            target={'device'}
+          />
         }
         tags={[
           ...(isCurrent(target) ? [t('picker.thisDevice', { ns: 'device' })] : []),
@@ -257,7 +303,8 @@ const ProjectDeviceSwitcher = ({
           key="auto"
           label={t('runnerPicker.auto', { ns: 'project' })}
           desc={
-            auto.active
+            noticeText ??
+            (auto.active
               ? t('runnerPicker.autoResolved', {
                   ns: 'project',
                   runner:
@@ -265,7 +312,7 @@ const ProjectDeviceSwitcher = ({
                       ? sandboxName
                       : projectDirectoryDeviceName(directory, devices),
                 })
-              : t('runnerPicker.autoDesc', { ns: 'project' })
+              : t('runnerPicker.autoDesc', { ns: 'project' }))
           }
           onClick={() => {
             setOpen(false);
@@ -305,7 +352,9 @@ const ProjectDeviceSwitcher = ({
     <div {...stylex.props(workingDirectoryChipStyles.chip)}>
       {/* On the sandbox the chip names it as the menu does: its repositories
           and the first one's logo, once it has any. */}
-      {autoActive ? (
+      {noticeBlocked ? (
+        <Icon color={cssVar.colorWarning} icon={TriangleAlertIcon} size={14} />
+      ) : autoActive ? (
         <Icon icon={SparklesIcon} size={14} />
       ) : (
         <ExecutionTargetIcon
@@ -328,13 +377,15 @@ const ProjectDeviceSwitcher = ({
   );
 
   // The tooltip's body lays its children out in a row; stack the two lines.
+  // Auto's own-device notice comes first: it says why the chip is not on that device.
   const tooltip =
-    directory && !onSandbox ? (
+    noticeText ||
+    (directory && !onSandbox ? (
       <Flexbox gap={4}>
         <span>{t('directories.boundTip', { ns: 'project', path: directory.path })}</span>
         {load && <span>{load.summary}</span>}
       </Flexbox>
-    ) : undefined;
+    ) : undefined);
 
   return (
     <Popover

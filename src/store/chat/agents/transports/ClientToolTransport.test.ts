@@ -8,6 +8,10 @@ import { takeWorkIntent } from '@/utils/clientWorkIntentStash';
 import type { ClientMessageTransport } from './ClientMessageTransport';
 import { ClientToolTransport } from './ClientToolTransport';
 
+vi.mock('@/services/message', () => ({
+  messageService: { assertToolDispatch: vi.fn(async () => true) },
+}));
+
 vi.mock('@/utils/clientWorkIntentStash', () => ({
   stashWorkIntent: vi.fn(),
   takeWorkIntent: vi.fn(),
@@ -98,6 +102,49 @@ describe('ClientToolTransport', () => {
       expect(store.optimisticCreateMessage).not.toHaveBeenCalled();
     },
   );
+
+  it('reuses the exact batch tool row rather than executing against its parent assistant', async () => {
+    const invoke = vi.fn().mockResolvedValue({ content: 'saved', success: true });
+    const store = {
+      operations: { root: { context: { agentId: 'agent' } } },
+      dbMessagesMap: {
+        key: [
+          { id: 'assistant', role: 'assistant' },
+          { id: 'persisted-tool', role: 'tool', parentId: 'assistant' },
+        ],
+      },
+      startOperation: vi.fn().mockReturnValue({ operationId: 'child' }),
+      onOperationCancel: vi.fn(),
+      internal_invokeDifferentTypePlugin: invoke,
+      completeOperation: vi.fn(),
+      failOperation: vi.fn(),
+    } as unknown as ChatStore;
+    const transport = new ClientToolTransport(
+      () => store,
+      'key',
+      'root',
+      {} as ClientMessageTransport,
+    );
+    const execution = await transport.run(
+      { id: 'call_1', identifier: 'fixture', apiName: 'form', type: 'mcp', arguments: '{}' },
+      {
+        mode: 'batch',
+        parentMessageId: 'assistant',
+        assistantMessageId: 'assistant',
+        toolMessageId: 'persisted-tool',
+        reuseExistingMessage: true,
+        state: {},
+        toolName: 'fixture/form',
+      } as ToolRunContext,
+    );
+    expect(invoke).toHaveBeenCalledWith(
+      'persisted-tool',
+      expect.objectContaining({ id: 'call_1' }),
+      undefined,
+      expect.objectContaining({ assistantMessageId: 'assistant' }),
+    );
+    expect(execution.toolMessageId).toBe('persisted-tool');
+  });
 
   it('always drains the stashed Work intent even when the tool invoke throws', async () => {
     const failOperation = vi.fn();
@@ -209,6 +256,9 @@ describe('ClientToolTransport', () => {
       } as unknown as ToolRunContext,
     );
 
-    expect(invoke).toHaveBeenCalledWith('tool-message', expect.anything(), stepContext);
+    expect(invoke).toHaveBeenCalledWith('tool-message', expect.anything(), stepContext, {
+      assistantMessageId: 'assistant-message',
+      expectedDeviceId: undefined,
+    });
   });
 });

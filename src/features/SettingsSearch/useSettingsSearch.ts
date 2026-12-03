@@ -59,6 +59,8 @@ export interface SettingsSearchCategoryGroup {
 export interface SettingsSearchScope {
   /** Visible sidebar groups — tab entries and tab visibility come from here */
   categoryGroups: SettingsSearchCategoryGroup[];
+  /** The personal Service Model page renders OpenAI TTS. */
+  includeTTS?: boolean;
   /**
    * Tabs that also get item-level and catalog entries (provider names, IM
    * channels, …). Defaults to every visible tab.
@@ -128,6 +130,7 @@ export const useSettingsSearch = (
   const { t } = useTranslation(['setting', 'labs', 'electron', 'subscription', 'spend', 'auth']);
   const {
     categoryGroups,
+    includeTTS,
     itemTabs,
     keywordOwnerTabs,
     mergedTabs,
@@ -136,7 +139,6 @@ export const useSettingsSearch = (
   const { enableSTT, hideDocs, showAiImage } = useServerConfigStore(featureFlagsSelectors);
   const enableBusinessFeatures = useServerConfigStore(serverConfigSelectors.enableBusinessFeatures);
   const enableChannels = useServerConfigStore(serverConfigSelectors.enableChannels);
-  const enableGatewayMode = useServerConfigStore(serverConfigSelectors.enableGatewayMode);
   const enableComposio = useServerConfigStore(serverConfigSelectors.enableComposio);
   const disableEmailPassword = useServerConfigStore(serverConfigSelectors.disableEmailPassword);
   const isLogin = useUserStore(authSelectors.isLogin);
@@ -154,8 +156,7 @@ export const useSettingsSearch = (
       enableBusinessFeatures: !!enableBusinessFeatures,
       enableChannels,
       enableComposio: !!enableComposio,
-      enableGatewayMode: !!enableGatewayMode,
-      enableSTT: !!enableSTT,
+      enableSTT: !!includeTTS && !!enableSTT,
       hasEmail,
       hideDocs: !!hideDocs,
       isDesktop,
@@ -309,10 +310,10 @@ export const useSettingsSearch = (
     enableBusinessFeatures,
     enableChannels,
     enableComposio,
-    enableGatewayMode,
     enableSTT,
     hasEmail,
     hideDocs,
+    includeTTS,
     isLogin,
     showAiImage,
   ]);
