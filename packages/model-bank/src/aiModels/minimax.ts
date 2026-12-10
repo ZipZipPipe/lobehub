@@ -23,7 +23,7 @@ const minimaxChatModels: AIChatModelCard[] = [
     },
     contextWindowTokens: 1_000_000,
     description:
-      'MiniMax M4 is a multimodal flagship for long-horizon coding, tool use, and reasoning over text, images, and video.',
+      'MiniMax M4 is MiniMax’s flagship multimodal model for long-horizon coding and agentic work, with native image and video understanding and tunable thinking depth.',
     displayName: 'MiniMax M4',
     enabled: true,
     family: 'minimax',

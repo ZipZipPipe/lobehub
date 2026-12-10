@@ -4,7 +4,6 @@ import type { Context } from 'hono';
 import { auth } from '@/auth';
 import { getServerDB } from '@/database/core/db-adaptor';
 import { ScmIdentityModel, ScmInstallationModel } from '@/database/models/scm';
-import { appEnv } from '@/envs/app';
 import { scmEnv } from '@/envs/scm';
 import { KeyVaultsGateKeeper } from '@/server/modules/KeyVaultsEncrypt';
 import {
@@ -20,6 +19,7 @@ import {
   issueScmInstallState,
 } from '@/server/services/scm/oauth/stateStore';
 import { canWriteScmScope, sanitizeReturnTo } from '@/server/services/scm/scope';
+import { redirectToPath } from '@/server/utils/redirectToPath';
 
 const log = debug('lobe-server:scm:github-setup');
 
@@ -34,10 +34,10 @@ const log = debug('lobe-server:scm:github-setup');
  */
 const SETTINGS_PATH = '/settings/integrations/github';
 
-const redirectToSettings = (origin: string, params: Record<string, string>, returnTo?: string) => {
-  const target = new URL(sanitizeReturnTo(returnTo) ?? SETTINGS_PATH, origin);
+const redirectToSettings = (params: Record<string, string>, returnTo?: string) => {
+  const target = new URL(sanitizeReturnTo(returnTo) ?? SETTINGS_PATH, 'http://localhost');
   for (const [key, value] of Object.entries(params)) target.searchParams.set(key, value);
-  return Response.redirect(target, 302);
+  return redirectToPath(target);
 };
 
 /**
@@ -59,7 +59,6 @@ const redirectToSettings = (origin: string, params: Record<string, string>, retu
  */
 export const githubSetup = async (c: Context): Promise<Response> => {
   const url = new URL(c.req.url);
-  const origin = new URL(appEnv.APP_URL).origin;
   let installationId = url.searchParams.get('installation_id');
   const code = url.searchParams.get('code');
   const state = url.searchParams.get('state');
@@ -77,7 +76,7 @@ export const githubSetup = async (c: Context): Promise<Response> => {
   if (!statePayload) {
     // An OAuth callback started on github.com may carry only a code. Without
     // our single-use state we must not exchange it or attach an installation.
-    if (!installationId) return redirectToSettings(origin, { error: 'connect_from_lobehub' });
+    if (!installationId) return redirectToSettings({ error: 'connect_from_lobehub' });
     let userId: string | undefined;
     try {
       const session = await auth.api.getSession({ headers: c.req.raw.headers });
@@ -88,7 +87,7 @@ export const githubSetup = async (c: Context): Promise<Response> => {
     if (!userId) {
       // Bounce through sign-in and come back with the same query.
       const callbackUrl = encodeURIComponent(`${url.pathname}${url.search}`);
-      return Response.redirect(new URL(`/signin?callbackUrl=${callbackUrl}`, origin), 302);
+      return redirectToPath(`/signin?callbackUrl=${callbackUrl}`);
     }
 
     let snapshot: Awaited<ReturnType<typeof fetchGitHubInstallation>>;
@@ -96,7 +95,7 @@ export const githubSetup = async (c: Context): Promise<Response> => {
       snapshot = await fetchGitHubInstallation(installationId);
     } catch (error) {
       log('fetch installation %s failed: %O', installationId, error);
-      return redirectToSettings(origin, { error: 'installation_fetch_failed' });
+      return redirectToSettings({ error: 'installation_fetch_failed' });
     }
 
     const existing = await ScmInstallationModel.findByProviderInstallationId(
@@ -111,7 +110,7 @@ export const githubSetup = async (c: Context): Promise<Response> => {
         : existing.userId === userId)
     ) {
       await ScmInstallationModel.refreshSnapshot(db, existing.id, snapshot);
-      return redirectToSettings(origin, { installed: 'updated' });
+      return redirectToSettings({ installed: 'updated' });
     }
 
     // The confirmation carries a claim, not the raw id: redeeming it is the
@@ -121,7 +120,7 @@ export const githubSetup = async (c: Context): Promise<Response> => {
       lobeUserId: userId,
       provider: 'github',
     });
-    if (!claim) return redirectToSettings(origin, { error: 'claim_unavailable' });
+    if (!claim) return redirectToSettings({ error: 'claim_unavailable' });
 
     log(
       'installation %s (%s) arrived without state for user=%s; asking for confirmation',
@@ -129,7 +128,7 @@ export const githubSetup = async (c: Context): Promise<Response> => {
       snapshot.accountLogin,
       userId,
     );
-    return redirectToSettings(origin, { account: snapshot.accountLogin, pending: claim });
+    return redirectToSettings({ account: snapshot.accountLogin, pending: claim });
   }
 
   // ---- Stateful leg: the user and scope come from the state we issued.
@@ -139,7 +138,7 @@ export const githubSetup = async (c: Context): Promise<Response> => {
 
   // Membership can change between the click and the callback; recheck.
   if (!(await canWriteScmScope(db, userId, workspaceId))) {
-    return redirectToSettings(origin, { error: 'workspace_forbidden' }, returnTo);
+    return redirectToSettings({ error: 'workspace_forbidden' }, returnTo);
   }
 
   let installedBy: { login: string; userId: string } | undefined;
@@ -153,7 +152,7 @@ export const githubSetup = async (c: Context): Promise<Response> => {
       authorization = await exchangeGitHubUserCode(code);
     } catch (error) {
       log('code exchange failed: %O', error);
-      return redirectToSettings(origin, { error: 'exchange_failed' }, returnTo);
+      return redirectToSettings({ error: 'exchange_failed' }, returnTo);
     }
 
     if (!installationId) {
@@ -165,7 +164,7 @@ export const githubSetup = async (c: Context): Promise<Response> => {
         ids = await listGitHubUserInstallationIds(authorization.accessToken);
       } catch (error) {
         log('listing user installations failed: %O', error);
-        return redirectToSettings(origin, { error: 'installation_lookup_failed' }, returnTo);
+        return redirectToSettings({ error: 'installation_lookup_failed' }, returnTo);
       }
       if (ids.length === 0) {
         // OAuth can finish before the App is installed. Continue with a fresh
@@ -181,10 +180,10 @@ export const githubSetup = async (c: Context): Promise<Response> => {
         } catch (error) {
           log('cannot issue install state after OAuth: %O', error);
         }
-        return redirectToSettings(origin, { error: 'missing_installation' }, returnTo);
+        return redirectToSettings({ error: 'missing_installation' }, returnTo);
       }
       if (ids.length !== 1) {
-        return redirectToSettings(origin, { error: 'multiple_installations' }, returnTo);
+        return redirectToSettings({ error: 'multiple_installations' }, returnTo);
       }
       installationId = ids[0];
     }
@@ -195,7 +194,7 @@ export const githubSetup = async (c: Context): Promise<Response> => {
         authorization.user.login,
         installationId,
       );
-      return redirectToSettings(origin, { error: 'installation_not_yours' }, returnTo);
+      return redirectToSettings({ error: 'installation_not_yours' }, returnTo);
     }
 
     const gateKeeper = await KeyVaultsGateKeeper.initWithEnvKey();
@@ -224,20 +223,19 @@ export const githubSetup = async (c: Context): Promise<Response> => {
       // The unique index on (provider, external_user_id) fires when this GitHub
       // account is already someone else's identity.
       log('identity upsert failed for %s: %O', authorization.user.login, error);
-      return redirectToSettings(origin, { error: 'identity_taken' }, returnTo);
+      return redirectToSettings({ error: 'identity_taken' }, returnTo);
     }
     installedBy = { login: authorization.user.login, userId: authorization.user.externalId };
   }
 
-  if (!installationId)
-    return redirectToSettings(origin, { error: 'missing_installation' }, returnTo);
+  if (!installationId) return redirectToSettings({ error: 'missing_installation' }, returnTo);
 
   let snapshot: Awaited<ReturnType<typeof fetchGitHubInstallation>>;
   try {
     snapshot = await fetchGitHubInstallation(installationId);
   } catch (error) {
     log('fetch installation %s failed: %O', installationId, error);
-    return redirectToSettings(origin, { error: 'installation_fetch_failed' }, returnTo);
+    return redirectToSettings({ error: 'installation_fetch_failed' }, returnTo);
   }
 
   // Binding moves the row's scope, so an installation that already belongs
@@ -255,7 +253,7 @@ export const githubSetup = async (c: Context): Promise<Response> => {
     (bound.userId === userId && (bound.workspaceId ?? null) === workspaceId);
   if (!ownedByCaller) {
     log('installation %s is connected elsewhere; refusing to rebind', installationId);
-    return redirectToSettings(origin, { error: 'installation_taken' }, returnTo);
+    return redirectToSettings({ error: 'installation_taken' }, returnTo);
   }
 
   const installation = await ScmInstallationModel.bind(db, {
@@ -275,5 +273,5 @@ export const githubSetup = async (c: Context): Promise<Response> => {
     setupAction ?? '-',
     installedBy ? 'linked' : 'none',
   );
-  return redirectToSettings(origin, { account: snapshot.accountLogin, installed: 'ok' }, returnTo);
+  return redirectToSettings({ account: snapshot.accountLogin, installed: 'ok' }, returnTo);
 };

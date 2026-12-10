@@ -20,6 +20,7 @@ import { useSessionStore } from '@/store/session';
 import { sessionSelectors } from '@/store/session/selectors';
 
 import { openShareMessageModal } from '../components/ShareMessageModal';
+import { cardActionCopyText } from '../Messages/User/cardAction';
 import {
   createStore,
   dataSelectors,
@@ -245,7 +246,10 @@ export const useChatItemContextMenu = ({
           break;
         }
         case 'copy': {
-          await copyMessage(id, item.content);
+          await copyMessage(
+            id,
+            item.role === 'user' ? cardActionCopyText(item.content) : item.content,
+          );
           toast.success(t('copySuccess'));
           break;
         }

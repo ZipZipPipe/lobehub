@@ -24,7 +24,6 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/database/core/db-adaptor', () => ({ getServerDB: vi.fn(async () => serverDB) }));
-vi.mock('@/envs/app', () => ({ appEnv: { APP_URL: 'https://lobe.example' } }));
 vi.mock('@/envs/scm', () => ({ scmEnv: mocks.scmEnv }));
 vi.mock('@/auth', () => ({ auth: { api: { getSession: mocks.getSession } } }));
 vi.mock('@/server/modules/KeyVaultsEncrypt', () => ({
@@ -84,7 +83,7 @@ describe('githubSetup', () => {
   it('sends a code-only callback without our state back to the public settings page', async () => {
     const res = await setup({ code: 'c' });
     expect(res.headers.get('location')).toBe(
-      'https://lobe.example/settings/integrations/github?error=connect_from_lobehub',
+      '/settings/integrations/github?error=connect_from_lobehub',
     );
     expect(mocks.exchangeCode).not.toHaveBeenCalled();
   });
@@ -94,7 +93,7 @@ describe('githubSetup', () => {
 
     const res = await setup({ code: 'c', state: 's' });
     expect(res.headers.get('location')).toBe(
-      'https://lobe.example/settings/integrations/github?account=arvinxx&installed=ok',
+      '/settings/integrations/github?account=arvinxx&installed=ok',
     );
     expect(mocks.listInstallationIds).toHaveBeenCalledWith('ghu_token');
     expect(
@@ -110,9 +109,9 @@ describe('githubSetup', () => {
     mocks.listInstallationIds.mockResolvedValue(['777', '778']);
 
     const res = await setup({ code: 'c', state: 's' });
-    expect(new URL(res.headers.get('location')!).searchParams.get('error')).toBe(
-      'multiple_installations',
-    );
+    expect(
+      new URL(res.headers.get('location')!, 'http://localhost').searchParams.get('error'),
+    ).toBe('multiple_installations');
     expect(mocks.canAccessInstallation).not.toHaveBeenCalled();
     expect(
       await ScmInstallationModel.findByProviderInstallationId(serverDB, 'github', '777'),
@@ -138,7 +137,8 @@ describe('githubSetup', () => {
   it('bounces to sign-in when neither state nor session identifies a user', async () => {
     const res = await setup({ code: 'c', installation_id: '777' });
     expect(res.status).toBe(302);
-    expect(res.headers.get('location')).toContain('/signin?callbackUrl=');
+    // Relative, so a self-hosted server behind a proxy never sends its bind address.
+    expect(res.headers.get('location')).toMatch(/^\/signin\?callbackUrl=/);
   });
 
   it('binds the installation and identity on the code leg using the state user', async () => {
@@ -146,7 +146,7 @@ describe('githubSetup', () => {
 
     const res = await setup({ code: 'c', installation_id: '777', state: 's' });
     expect(res.status).toBe(302);
-    const location = new URL(res.headers.get('location')!);
+    const location = new URL(res.headers.get('location')!, 'http://localhost');
     expect(location.pathname).toBe('/settings/integrations/github');
     expect(Object.fromEntries(location.searchParams)).toEqual({
       account: 'arvinxx',
@@ -179,7 +179,7 @@ describe('githubSetup', () => {
       installation_id: '777',
       setup_action: 'install',
     });
-    const firstLocation = new URL(first.headers.get('location')!);
+    const firstLocation = new URL(first.headers.get('location')!, 'http://localhost');
     // The confirmation carries a single-use claim, never the raw id.
     expect(Object.fromEntries(firstLocation.searchParams)).toEqual({
       account: 'arvinxx',
@@ -198,9 +198,9 @@ describe('githubSetup', () => {
     // Someone else's installation: also pending, never refreshed into their row.
     await ScmInstallationModel.bind(serverDB, { ...snapshot, userId: 'scm-setup-other' });
     const theirs = await setup({ installation_id: '777', setup_action: 'update' });
-    expect(new URL(theirs.headers.get('location')!).searchParams.get('pending')).toBe(
-      'claim-token',
-    );
+    expect(
+      new URL(theirs.headers.get('location')!, 'http://localhost').searchParams.get('pending'),
+    ).toBe('claim-token');
     expect(
       (await ScmInstallationModel.findByProviderInstallationId(serverDB, 'github', '777'))
         ?.repositories,
@@ -210,7 +210,9 @@ describe('githubSetup', () => {
     await ScmInstallationModel.bind(serverDB, { ...snapshot, userId });
     mocks.fetchInstallation.mockResolvedValue({ ...snapshot, repositories: [] });
     const second = await setup({ installation_id: '777', setup_action: 'update' });
-    expect(new URL(second.headers.get('location')!).searchParams.get('installed')).toBe('updated');
+    expect(
+      new URL(second.headers.get('location')!, 'http://localhost').searchParams.get('installed'),
+    ).toBe('updated');
     const refreshed = await ScmInstallationModel.findByProviderInstallationId(
       serverDB,
       'github',
@@ -227,7 +229,9 @@ describe('githubSetup', () => {
     // exchanging it without credentials can only fail, so the install
     // proceeds and only the identity link is skipped.
     const res = await setup({ code: 'c', installation_id: '777', state: 's' });
-    expect(new URL(res.headers.get('location')!).searchParams.get('installed')).toBe('ok');
+    expect(
+      new URL(res.headers.get('location')!, 'http://localhost').searchParams.get('installed'),
+    ).toBe('ok');
     expect(mocks.exchangeCode).not.toHaveBeenCalled();
     expect(
       await ScmInstallationModel.findByProviderInstallationId(serverDB, 'github', '777'),
@@ -238,7 +242,9 @@ describe('githubSetup', () => {
     mocks.consumeState.mockResolvedValue({ lobeUserId: userId, ts: 1 });
 
     const res = await setup({ installation_id: '777', setup_action: 'install', state: 's' });
-    expect(new URL(res.headers.get('location')!).searchParams.get('installed')).toBe('ok');
+    expect(
+      new URL(res.headers.get('location')!, 'http://localhost').searchParams.get('installed'),
+    ).toBe('ok');
     expect(mocks.exchangeCode).not.toHaveBeenCalled();
     expect(
       await ScmInstallationModel.findByProviderInstallationId(serverDB, 'github', '777'),
@@ -253,9 +259,7 @@ describe('githubSetup', () => {
     });
 
     const res = await setup({ code: 'c', installation_id: '777', state: 's' });
-    const location = new URL(res.headers.get('location')!);
-    expect(location.origin).toBe('https://lobe.example');
-    expect(location.pathname).toBe('/settings/integrations/github');
+    expect(res.headers.get('location')).toMatch(/^\/settings\/integrations\/github(\?|$)/);
   });
 
   it('refuses an installation the authorizing GitHub user cannot see', async () => {
@@ -265,9 +269,9 @@ describe('githubSetup', () => {
     // A valid state of one's own plus a guessed installation id would
     // otherwise move someone else's installation into this scope.
     const res = await setup({ code: 'c', installation_id: '777', state: 's' });
-    expect(new URL(res.headers.get('location')!).searchParams.get('error')).toBe(
-      'installation_not_yours',
-    );
+    expect(
+      new URL(res.headers.get('location')!, 'http://localhost').searchParams.get('error'),
+    ).toBe('installation_not_yours');
     expect(
       await ScmInstallationModel.findByProviderInstallationId(serverDB, 'github', '777'),
     ).toBeNull();
@@ -279,9 +283,9 @@ describe('githubSetup', () => {
     mocks.consumeState.mockResolvedValue({ lobeUserId: userId, ts: 1 });
 
     const res = await setup({ code: 'c', installation_id: '777', state: 's' });
-    expect(new URL(res.headers.get('location')!).searchParams.get('error')).toBe(
-      'installation_taken',
-    );
+    expect(
+      new URL(res.headers.get('location')!, 'http://localhost').searchParams.get('error'),
+    ).toBe('installation_taken');
     expect(
       (await ScmInstallationModel.findByProviderInstallationId(serverDB, 'github', '777'))?.userId,
     ).toBe('scm-setup-owner');
@@ -299,7 +303,9 @@ describe('githubSetup', () => {
     // not carry the stored token across; the row keeps its owner.
     mocks.consumeState.mockResolvedValue({ lobeUserId: userId, ts: 1 });
     const res = await setup({ code: 'c', installation_id: '778', state: 's' });
-    expect(new URL(res.headers.get('location')!).searchParams.get('error')).toBe('identity_taken');
+    expect(
+      new URL(res.headers.get('location')!, 'http://localhost').searchParams.get('error'),
+    ).toBe('identity_taken');
     expect(await ScmIdentityModel.findByExternalUser(serverDB, 'github', '42')).toMatchObject({
       userId: 'scm-setup-first',
     });
@@ -310,7 +316,9 @@ describe('githubSetup', () => {
     mocks.exchangeCode.mockRejectedValue(new Error('bad_verification_code'));
 
     const res = await setup({ code: 'expired', installation_id: '777', state: 's' });
-    expect(new URL(res.headers.get('location')!).searchParams.get('error')).toBe('exchange_failed');
+    expect(
+      new URL(res.headers.get('location')!, 'http://localhost').searchParams.get('error'),
+    ).toBe('exchange_failed');
     expect(
       await ScmInstallationModel.findByProviderInstallationId(serverDB, 'github', '777'),
     ).toBeNull();

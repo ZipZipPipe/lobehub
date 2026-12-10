@@ -17,7 +17,6 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/database/core/db-adaptor', () => ({ getServerDB: vi.fn(async () => serverDB) }));
-vi.mock('@/envs/app', () => ({ appEnv: { APP_URL: 'https://lobe.example' } }));
 const scmEnv = vi.hoisted(() => ({
   ENABLED_GITHUB_APP: true,
   ENABLED_GITHUB_APP_OAUTH: true,
@@ -74,12 +73,17 @@ describe('githubInstall', () => {
     );
   });
 
-  it('uses the public app URL when the user needs to sign in', async () => {
+  it('sends a signed-out visitor to sign-in with a relative Location', async () => {
     mocks.getSession.mockResolvedValue(null);
-    const res = await install({});
+
+    // A self-hosted standalone server behind a proxy sees its bind address in `request.url`.
+    const res = await app.request('http://0.0.0.0:3210/install?workspaceId=w1');
+
+    expect(res.status).toBe(302);
     expect(res.headers.get('location')).toBe(
-      'https://lobe.example/signin?callbackUrl=%2Fapi%2Fwebhooks%2Fgithub%2Finstall',
+      `/signin?callbackUrl=${encodeURIComponent('/api/webhooks/github/install?workspaceId=w1')}`,
     );
+    expect(mocks.issueState).not.toHaveBeenCalled();
   });
 
   it('drops a cross-origin returnTo before it reaches the state', async () => {

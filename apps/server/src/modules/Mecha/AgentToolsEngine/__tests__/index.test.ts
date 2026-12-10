@@ -682,7 +682,7 @@ describe('createServerAgentToolsEngine', () => {
   it('hides only lobe-agent multimodal analysis when native media handling is sufficient', () => {
     const context = createMockContext();
     const engine = createServerAgentToolsEngine(context, {
-      agentConfig: { plugins: [] },
+      agentConfig: { plugins: [LobeAgentManifest.identifier] },
       manifestContext: { disableMultimodalAnalysis: true },
       model: 'native-vision-model',
       modelAbilities: { vision: true },
@@ -692,7 +692,7 @@ describe('createServerAgentToolsEngine', () => {
     const result = engine.generateToolsDetailed({
       model: 'native-vision-model',
       provider: 'custom-provider',
-      toolIds: [],
+      toolIds: [LobeAgentManifest.identifier],
     });
 
     expect(result.enabledToolIds).toContain(LobeAgentManifest.identifier);
@@ -706,7 +706,7 @@ describe('createServerAgentToolsEngine', () => {
     expect(lobeAgent?.systemRole).not.toContain('analyzeMedia');
   });
 
-  it('rewrites lobe-skills exec descriptions when manifestContext.executionEnv is device-unrouted', () => {
+  it('rewrites builtin-skills exec descriptions when manifestContext.executionEnv is device-unrouted', () => {
     const context = createMockContext();
     const engine = createServerAgentToolsEngine(context, {
       agentConfig: { plugins: [] },
@@ -720,7 +720,7 @@ describe('createServerAgentToolsEngine', () => {
 
     const result = engine.generateToolsDetailed(deepseekToolInput());
 
-    // lobe-skills is always-on, so the resolved manifest is what the model sees.
+    // builtin-skills is always-on, so the resolved manifest is what the model sees.
     const skills = result.enabledManifests.find((m) => m.identifier === SkillsManifest.identifier);
     const runCommand = skills?.api.find((a) => a.name === SkillsApiName.runCommand);
     expect(runCommand?.description).toContain('local device but it is offline');

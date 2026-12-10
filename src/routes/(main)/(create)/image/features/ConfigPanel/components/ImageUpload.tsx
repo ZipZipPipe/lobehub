@@ -6,6 +6,7 @@ import React, { memo, useEffect, useRef, useState } from 'react';
 import { type FC } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { ICON_DISPLAY_SIZE, ICON_SIZE } from '@/const/iconSize';
 import Image from '@/libs/next/Image';
 import { useDragAndDrop } from '@/routes/(main)/(create)/image/features/ConfigPanel/hooks/useDragAndDrop';
 import { useUploadFilesValidation } from '@/routes/(main)/(create)/image/features/ConfigPanel/hooks/useUploadFilesValidation';
@@ -328,7 +329,7 @@ const Placeholder: FC<PlaceholderProps> = memo(({ isDragOver, onClick, height })
       )}
       onClick={onClick}
     >
-      <ImageIcon className={styles.placeholderIcon} size={48} strokeWidth={1.5} />
+      <ImageIcon className={styles.placeholderIcon} size={ICON_DISPLAY_SIZE.lg} strokeWidth={1.5} />
       <div className={styles.placeholderText}>
         {t('ImageUpload.placeholder.primary')}
         <br />
@@ -411,7 +412,7 @@ const SuccessDisplay: FC<SuccessDisplayProps> = memo(
 
         {/* Delete button */}
         <div className={cx(styles.deleteIcon, 'delete-icon')} onClick={handleDelete}>
-          <X size={14} />
+          <X size={ICON_SIZE.sm} />
         </div>
 
         {/* Change image overlay */}
