@@ -322,6 +322,12 @@ export interface AIBaseModelCard {
   contextWindowTokens?: number;
   description?: string;
   /**
+   * Per-locale descriptions keyed by app locale (e.g. `zh-CN`). Lets a hosted model
+   * ship translated copy through its online config alone; the `models` locale key
+   * still wins when present, and `description` stays the English fallback.
+   */
+  descriptionLocales?: Partial<Record<string, string>>;
+  /**
    * the name show for end user
    */
   displayName?: string;
@@ -765,6 +771,8 @@ export interface AiModelForSelect {
   approximatePricePerVideo?: number;
   contextWindowTokens?: number;
   description?: string;
+  /** See {@link AIBaseModelCard.descriptionLocales}. */
+  descriptionLocales?: Partial<Record<string, string>>;
   displayName?: string;
   family?: string;
   generation?: string;

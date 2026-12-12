@@ -5,9 +5,9 @@ export default {
   'directMention.progress.usingTool': 'Using {{name}}…',
   'directMention.progress.viewFullRecord': 'View full record',
   'heteroAgent.executionTarget.wakeNoDeviceTime':
-    'No cloud device time left. Upgrade your plan or add balance to wake this device.',
+    'No cloud machine runtime left. Upgrade your plan or add balance to wake this machine.',
   'heteroAgent.executionTarget.wakeRunningLimit':
-    'Your plan runs no more cloud devices at once. Let another device pause first.',
+    'Your plan runs no more cloud machines at once. Let another machine sleep first.',
   'sharePage.app.linkCopied': 'Link copied',
   'heteroAgent.antigravityQuota.title': 'Antigravity quota',
   'heteroAgent.antigravityQuota.tooltip': 'View Antigravity model quotas',
@@ -385,6 +385,9 @@ export default {
     'Only you can find and enable it in the workspace library.',
   'agentOwnedSkill.promote.visibility.public': 'Workspace members',
   'agentOwnedSkill.promote.visibility.publicHint': 'Every workspace member can find and enable it.',
+  'agentOwnedSkill.sidebar.empty': 'No agent has a skill of its own yet.',
+  'agentOwnedSkill.sidebar.loadError': 'Could not load the skill list.',
+  'agentOwnedSkill.sidebar.title': 'Agent skills',
   'agentOwnedSkill.versions.current': 'Current',
   'agentOwnedSkill.versions.empty': 'No version history yet',
   'agentOwnedSkill.versions.noNote': 'No note',
@@ -1577,6 +1580,8 @@ export default {
     'After signing in again or refreshing credentials, retry your message. You can also re-detect in System tools.',
   'cliAuthGuide.cloudAfterUpdate':
     'Claude Code rejected the cloud credential. Generate a new token with `claude setup-token`, update it in the agent profile, then retry your message.',
+  'cliAuthGuide.cloudAfterUpdateOther':
+    '{{name}} rejected the cloud credential. Update it in the agent profile, then retry your message.',
   'cliAuthGuide.desc':
     '{{name}} could not continue because its sign-in session expired or the credentials are invalid.',
   'cliAuthGuide.errorDetails': 'Error details',
