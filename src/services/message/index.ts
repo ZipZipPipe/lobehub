@@ -129,6 +129,7 @@ export class MessageService {
     topicId?: string;
     identifier: string;
     apiName: string;
+    credentialKeys?: string[];
     expectedDeviceId?: string;
     assistantMessageId?: string;
   }) => lambdaClient.message.assertToolDispatch.query(input);

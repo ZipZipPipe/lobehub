@@ -10,6 +10,7 @@ export * from './agentHookResponse';
 export * from './agentMail';
 export * from './agentOperation';
 export * from './agentQuota';
+export * from './agentRunAccount';
 export * from './agentRunBoard';
 export * from './aiChat';
 export * from './aiProvider';
@@ -26,6 +27,7 @@ export * from './channelDigest';
 export * from './channelMember';
 export * from './channelMessage';
 export * from './channelMessageCard';
+export * from './channelPin';
 export * from './channelReaction';
 export * from './channelReport';
 export * from './channelRun';
@@ -133,6 +135,8 @@ export * from './subscription';
 export * from './trace';
 export * from './understanding';
 export type {
+  AgentProfileStats,
+  AgentProfileStatsDay,
   AgentUsageBilling,
   AgentUsageSourceStats,
   AgentUsageStats,

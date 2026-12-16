@@ -106,13 +106,17 @@ export class MessageScope {
       buildWorkspaceWhere({ userId: this.userId, workspaceId: this.workspaceId }, messages),
       or(
         isNull(messages.topicId),
-        inArray(
-          messages.topicId,
+        // Correlated, so a read of a few messages looks up only their topics. `topic_id IN (the
+        // owner's topics)` listed every topic of the account first, even for one message by id.
+        exists(
           this.db
             .select({ id: topics.id })
             .from(topics)
             .where(
-              buildWorkspaceWhere({ userId: this.userId, workspaceId: this.workspaceId }, topics),
+              and(
+                eq(topics.id, messages.topicId),
+                buildWorkspaceWhere({ userId: this.userId, workspaceId: this.workspaceId }, topics),
+              ),
             ),
         ),
       ),

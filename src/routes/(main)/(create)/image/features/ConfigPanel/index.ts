@@ -6,7 +6,9 @@ export { default as DimensionControlGroup } from '@/routes/(main)/(create)/image
 export { default as FrameCountSliderInput } from '@/routes/(main)/(create)/image/features/ConfigPanel/components/FrameCountSliderInput';
 export { default as FrameDurationSliderInput } from '@/routes/(main)/(create)/image/features/ConfigPanel/components/FrameDurationSliderInput';
 export { default as ImageNum } from '@/routes/(main)/(create)/image/features/ConfigPanel/components/ImageNum';
+export { default as ImageTaskSelect } from '@/routes/(main)/(create)/image/features/ConfigPanel/components/ImageTaskSelect';
 export { default as ImageUpload } from '@/routes/(main)/(create)/image/features/ConfigPanel/components/ImageUpload';
+export { default as LayerCountSelect } from '@/routes/(main)/(create)/image/features/ConfigPanel/components/LayerCountSelect';
 export { default as ImageModelItem } from '@/routes/(main)/(create)/image/features/ConfigPanel/components/ModelSelect/ImageModelItem';
 export { default as ModerationSelect } from '@/routes/(main)/(create)/image/features/ConfigPanel/components/ModerationSelect';
 export { default as OutputCompressionSlider } from '@/routes/(main)/(create)/image/features/ConfigPanel/components/OutputCompressionSlider';

@@ -7,12 +7,14 @@ import { ScmIdentityModel, ScmInstallationModel } from '@/database/models/scm';
 import { scmEnv } from '@/envs/scm';
 import { KeyVaultsGateKeeper } from '@/server/modules/KeyVaultsEncrypt';
 import {
+  buildGitHubAuthorizeUrl,
   buildGitHubInstallUrl,
   exchangeGitHubUserCode,
   fetchGitHubInstallation,
   listGitHubUserInstallationIds,
   userCanAccessInstallation,
 } from '@/server/services/scm/github/app';
+import type { ScmInstallStatePayload } from '@/server/services/scm/oauth/stateStore';
 import {
   consumeScmInstallState,
   issueScmInstallClaim,
@@ -40,26 +42,130 @@ const redirectToSettings = (params: Record<string, string>, returnTo?: string) =
   return redirectToPath(target);
 };
 
+type GitHubAuthorization = Awaited<ReturnType<typeof exchangeGitHubUserCode>>;
+type InstallationSnapshot = Awaited<ReturnType<typeof fetchGitHubInstallation>>;
+
+const resolveSessionUserId = async (c: Context): Promise<string | undefined> => {
+  try {
+    const session = await auth.api.getSession({ headers: c.req.raw.headers });
+    return session?.user?.id;
+  } catch (error) {
+    log('getSession failed: %O', error);
+    return undefined;
+  }
+};
+
 /**
- * GitHub sends the user here after installing (Callback URL, with `code`)
- * and after changing an installation's repositories (Setup URL, without
- * `code`). One handler covers both:
+ * Exchange the code and ask GitHub, with the user's own token, whether they
+ * can see the installation. The App credential can read every installation
+ * of this App, so only the user's token ties the person finishing the flow
+ * to the installation; a guessed installation id fails here.
+ */
+const authorizeInstallationAccess = async (
+  code: string,
+  installationId: string,
+  existing?: GitHubAuthorization,
+): Promise<{ authorization: GitHubAuthorization } | { error: string }> => {
+  let authorization: GitHubAuthorization;
+  try {
+    authorization = existing ?? (await exchangeGitHubUserCode(code));
+  } catch (error) {
+    log('code exchange failed: %O', error);
+    return { error: 'exchange_failed' };
+  }
+  if (!(await userCanAccessInstallation(authorization.accessToken, installationId))) {
+    log(
+      'user %s cannot access installation %s; refusing to connect it',
+      authorization.user.login,
+      installationId,
+    );
+    return { error: 'installation_not_yours' };
+  }
+  return { authorization };
+};
+
+/**
+ * GitHub came back without a code (the Setup URL, or a repository change on
+ * an existing installation). Send the user through the App's authorization
+ * so they return with one; the new state pins the installation, because
+ * GitHub does not repeat `installation_id` on that leg.
+ */
+const redirectToAuthorize = async (
+  payload: Omit<ScmInstallStatePayload, 'ts'> & { installationId: string },
+): Promise<Response | null> => {
+  let state: string;
+  try {
+    state = await issueScmInstallState(payload);
+  } catch (error) {
+    log('cannot issue authorization state: %O', error);
+    return null;
+  }
+  const authorizeUrl = buildGitHubAuthorizeUrl(state);
+  if (!authorizeUrl) return null;
+  log('installation %s needs user authorization; redirecting', payload.installationId);
+  return Response.redirect(authorizeUrl, 302);
+};
+
+/** Hand the installation to the settings page as a single-use claim to confirm. */
+const redirectToPendingClaim = async (
+  installationId: string,
+  userId: string,
+  returnTo?: string,
+): Promise<Response> => {
+  let snapshot: InstallationSnapshot;
+  try {
+    snapshot = await fetchGitHubInstallation(installationId);
+  } catch (error) {
+    log('fetch installation %s failed: %O', installationId, error);
+    return redirectToSettings({ error: 'installation_fetch_failed' }, returnTo);
+  }
+
+  // The confirmation carries a claim, not the raw id: redeeming it is the
+  // proof that this user came back from GitHub holding this installation.
+  const claim = await issueScmInstallClaim({
+    installationId,
+    lobeUserId: userId,
+    provider: 'github',
+  });
+  if (!claim) return redirectToSettings({ error: 'claim_unavailable' }, returnTo);
+
+  log(
+    'installation %s (%s) is waiting for user=%s to confirm',
+    installationId,
+    snapshot.accountLogin,
+    userId,
+  );
+  return redirectToSettings({ account: snapshot.accountLogin, pending: claim }, returnTo);
+};
+
+/**
+ * GitHub sends the user here after installing (Callback URL, with `code`),
+ * after changing an installation's repositories (Setup URL, without
+ * `code`), and after authorizing the App (Callback URL, with `code` but no
+ * `installation_id`). The person finishing the flow must be signed in: the
+ * session decides who they are, and our `state` only says what they asked
+ * for, so a state issued to someone else is refused.
+ *
+ * An installation is connected only after the GitHub user who authorized
+ * was shown to have access to it (`GET /user/installations`). When GitHub
+ * returned without a code, the user is sent through the App's
+ * authorization first. Refreshing a row the scope already holds needs no
+ * proof, since nothing moves.
  *
  * - **With our `state`** (the flow started from "Connect" in LobeHub): the
- *   state names the user and scope; the code, when present, is exchanged
- *   for the user's identity and the installation is bound.
+ *   state names the scope; the code is exchanged for the user's identity,
+ *   access is checked, and the installation is bound.
  * - **Without `state`** (the flow started on github.com, or the state
  *   expired): nothing is bound automatically. A known installation owned by
  *   the session user is refreshed; anything else is handed to the settings
  *   page as a single-use claim, which the user redeems from a signed-in
- *   request to finish the connection. The `code` is never exchanged here: a
- *   stateless callback could be an attacker's authorization URL forwarded to
- *   a signed-in victim, and linking that identity would hand the victim's
- *   account to the attacker.
+ *   request to finish the connection. The code only proves access here and
+ *   is never linked as an identity: a stateless callback could be an
+ *   attacker's authorization URL forwarded to a signed-in victim, and
+ *   linking that identity would hand the victim's account to the attacker.
  */
 export const githubSetup = async (c: Context): Promise<Response> => {
   const url = new URL(c.req.url);
-  let installationId = url.searchParams.get('installation_id');
   const code = url.searchParams.get('code');
   const state = url.searchParams.get('state');
   const setupAction = url.searchParams.get('setup_action');
@@ -69,99 +175,47 @@ export const githubSetup = async (c: Context): Promise<Response> => {
       status: 503,
     });
   }
+
+  // Resolved before the state is consumed, so the sign-in bounce comes back
+  // with a state that still works.
+  const userId = await resolveSessionUserId(c);
+  if (!userId) {
+    const callbackUrl = encodeURIComponent(`${url.pathname}${url.search}`);
+    return redirectToPath(`/signin?callbackUrl=${callbackUrl}`);
+  }
+
   const db = await getServerDB();
   const statePayload = state ? await consumeScmInstallState(state) : null;
 
-  // ---- Stateless leg: refresh what the user already owns, confirm the rest.
-  if (!statePayload) {
-    // An OAuth callback started on github.com may carry only a code. Without
-    // our single-use state we must not exchange it or attach an installation.
-    if (!installationId) return redirectToSettings({ error: 'connect_from_lobehub' });
-    let userId: string | undefined;
-    try {
-      const session = await auth.api.getSession({ headers: c.req.raw.headers });
-      userId = session?.user?.id;
-    } catch (error) {
-      log('getSession failed: %O', error);
-    }
-    if (!userId) {
-      // Bounce through sign-in and come back with the same query.
-      const callbackUrl = encodeURIComponent(`${url.pathname}${url.search}`);
-      return redirectToPath(`/signin?callbackUrl=${callbackUrl}`);
-    }
-
-    let snapshot: Awaited<ReturnType<typeof fetchGitHubInstallation>>;
-    try {
-      snapshot = await fetchGitHubInstallation(installationId);
-    } catch (error) {
-      log('fetch installation %s failed: %O', installationId, error);
-      return redirectToSettings({ error: 'installation_fetch_failed' });
-    }
-
-    const existing = await ScmInstallationModel.findByProviderInstallationId(
-      db,
-      'github',
-      installationId,
-    );
-    if (
-      existing &&
-      (existing.workspaceId
-        ? await canWriteScmScope(db, userId, existing.workspaceId)
-        : existing.userId === userId)
-    ) {
-      await ScmInstallationModel.refreshSnapshot(db, existing.id, snapshot);
-      return redirectToSettings({ installed: 'updated' });
-    }
-
-    // The confirmation carries a claim, not the raw id: redeeming it is the
-    // proof that this user came back from GitHub holding this installation.
-    const claim = await issueScmInstallClaim({
-      installationId,
-      lobeUserId: userId,
-      provider: 'github',
-    });
-    if (!claim) return redirectToSettings({ error: 'claim_unavailable' });
-
-    log(
-      'installation %s (%s) arrived without state for user=%s; asking for confirmation',
-      installationId,
-      snapshot.accountLogin,
-      userId,
-    );
-    return redirectToSettings({ account: snapshot.accountLogin, pending: claim });
+  // A state belongs to the browser that started the flow. Finishing someone
+  // else's link would bind their GitHub account and installation to the
+  // person who issued it.
+  if (statePayload && statePayload.lobeUserId !== userId) {
+    log('state issued to user=%s was completed by user=%s', statePayload.lobeUserId, userId);
+    return redirectToSettings({ error: 'session_mismatch' });
   }
 
-  // ---- Stateful leg: the user and scope come from the state we issued.
-  const userId = statePayload.lobeUserId;
-  const workspaceId = statePayload.workspaceId ?? null;
-  const returnTo = statePayload.returnTo;
-
-  // Membership can change between the click and the callback; recheck.
-  if (!(await canWriteScmScope(db, userId, workspaceId))) {
-    return redirectToSettings({ error: 'workspace_forbidden' }, returnTo);
-  }
-
-  let installedBy: { login: string; userId: string } | undefined;
-  // Identity linking is its own capability: without OAuth credentials the
-  // exchange can only fail, so bind the installation and skip it.
-  if (code && !scmEnv.ENABLED_GITHUB_APP_OAUTH) {
-    log('skipping identity link for installation %s: OAuth is not configured', installationId);
-  } else if (code) {
-    let authorization: Awaited<ReturnType<typeof exchangeGitHubUserCode>>;
+  // An authorization leg pins the installation in the state; the query is
+  // only trusted when nothing was pinned.
+  let installationId = statePayload?.installationId ?? url.searchParams.get('installation_id');
+  let resolvedAuthorization: GitHubAuthorization | undefined;
+  if (!installationId && code && statePayload && scmEnv.ENABLED_GITHUB_APP_OAUTH) {
+    const { returnTo, workspaceId = null } = statePayload;
+    if (!(await canWriteScmScope(db, userId, workspaceId))) {
+      return redirectToSettings({ error: 'workspace_forbidden' }, returnTo);
+    }
     try {
-      authorization = await exchangeGitHubUserCode(code);
-    } catch (error) {
-      log('code exchange failed: %O', error);
+      resolvedAuthorization = await exchangeGitHubUserCode(code);
+    } catch {
       return redirectToSettings({ error: 'exchange_failed' }, returnTo);
     }
-
     if (!installationId) {
       // With OAuth-on-install GitHub redirects to the authorization callback
       // with `code` and `state`, but no `installation_id`. Resolve it using
       // this user's App token; never infer it from an unsigned webhook.
       let ids: string[];
       try {
-        ids = await listGitHubUserInstallationIds(authorization.accessToken);
+        ids = await listGitHubUserInstallationIds(resolvedAuthorization.accessToken);
       } catch (error) {
         log('listing user installations failed: %O', error);
         return redirectToSettings({ error: 'installation_lookup_failed' }, returnTo);
@@ -187,73 +241,151 @@ export const githubSetup = async (c: Context): Promise<Response> => {
       }
       installationId = ids[0];
     }
+  }
+  if (!installationId && !statePayload && code)
+    return redirectToSettings({ error: 'connect_from_lobehub' });
+  if (!installationId) {
+    return redirectToSettings({ error: 'missing_installation' }, statePayload?.returnTo);
+  }
 
-    if (!(await userCanAccessInstallation(authorization.accessToken, installationId))) {
-      log(
-        'user %s cannot access installation %s; refusing to bind',
-        authorization.user.login,
+  // ---- Stateless leg: refresh what the user already owns, confirm the rest.
+  if (!statePayload) {
+    const existing = await ScmInstallationModel.findByProviderInstallationId(
+      db,
+      'github',
+      installationId,
+    );
+    if (
+      existing &&
+      (existing.workspaceId
+        ? await canWriteScmScope(db, userId, existing.workspaceId)
+        : existing.userId === userId)
+    ) {
+      let snapshot: InstallationSnapshot;
+      try {
+        snapshot = await fetchGitHubInstallation(installationId);
+      } catch (error) {
+        log('fetch installation %s failed: %O', installationId, error);
+        return redirectToSettings({ error: 'installation_fetch_failed' });
+      }
+      await ScmInstallationModel.refreshSnapshot(db, existing.id, snapshot);
+      return redirectToSettings({ installed: 'updated' });
+    }
+
+    if (!scmEnv.ENABLED_GITHUB_APP_OAUTH) {
+      return redirectToSettings({ error: 'authorization_required' });
+    }
+    if (!code) {
+      const redirect = await redirectToAuthorize({
         installationId,
-      );
-      return redirectToSettings({ error: 'installation_not_yours' }, returnTo);
+        lobeUserId: userId,
+        pendingConfirmation: true,
+      });
+      return redirect ?? redirectToSettings({ error: 'authorization_required' });
     }
 
-    const gateKeeper = await KeyVaultsGateKeeper.initWithEnvKey();
-    try {
-      await ScmIdentityModel.upsert(
-        db,
-        {
-          credentials: {
-            accessToken: authorization.accessToken,
-            refreshToken: authorization.refreshToken,
-            refreshTokenExpiresAt: authorization.refreshTokenExpiresAt,
-          },
-          externalLogin: authorization.user.login,
-          externalUserId: authorization.user.externalId,
-          metadata: {
-            avatarUrl: authorization.user.avatarUrl,
-            email: authorization.user.email ?? undefined,
-          },
-          provider: 'github',
-          tokenExpiresAt: authorization.expiresAt ? new Date(authorization.expiresAt) : null,
-          userId,
-        },
-        gateKeeper,
-      );
-    } catch (error) {
-      // The unique index on (provider, external_user_id) fires when this GitHub
-      // account is already someone else's identity.
-      log('identity upsert failed for %s: %O', authorization.user.login, error);
-      return redirectToSettings({ error: 'identity_taken' }, returnTo);
-    }
-    installedBy = { login: authorization.user.login, userId: authorization.user.externalId };
+    const access = await authorizeInstallationAccess(code, installationId, resolvedAuthorization);
+    if ('error' in access) return redirectToSettings({ error: access.error });
+
+    return redirectToPendingClaim(installationId, userId);
   }
 
-  if (!installationId) return redirectToSettings({ error: 'missing_installation' }, returnTo);
+  // ---- Stateful leg: the scope comes from the state we issued.
+  const workspaceId = statePayload.workspaceId ?? null;
+  const returnTo = statePayload.returnTo;
 
-  let snapshot: Awaited<ReturnType<typeof fetchGitHubInstallation>>;
-  try {
-    snapshot = await fetchGitHubInstallation(installationId);
-  } catch (error) {
-    log('fetch installation %s failed: %O', installationId, error);
-    return redirectToSettings({ error: 'installation_fetch_failed' }, returnTo);
+  // Membership can change between the click and the callback; recheck.
+  if (!(await canWriteScmScope(db, userId, workspaceId))) {
+    return redirectToSettings({ error: 'workspace_forbidden' }, returnTo);
   }
 
-  // Binding moves the row's scope, so an installation that already belongs
-  // to someone else is never taken over from here — whoever holds it has to
-  // disconnect it first. (With a code we have already proved access, but the
-  // owner still decides.)
   const bound = await ScmInstallationModel.findByProviderInstallationId(
     db,
     'github',
     installationId,
   );
-  const ownedByCaller =
-    !bound ||
-    !!bound.revokedAt ||
-    (bound.userId === userId && (bound.workspaceId ?? null) === workspaceId);
-  if (!ownedByCaller) {
+  const heldByScope =
+    !!bound &&
+    !bound.revokedAt &&
+    bound.userId === userId &&
+    (bound.workspaceId ?? null) === workspaceId;
+
+  let installedBy: { login: string; userId: string } | undefined;
+  if (code && scmEnv.ENABLED_GITHUB_APP_OAUTH) {
+    const access = await authorizeInstallationAccess(code, installationId, resolvedAuthorization);
+    if ('error' in access) return redirectToSettings({ error: access.error }, returnTo);
+    const { authorization } = access;
+
+    // A flow that started on github.com proves access but links no identity,
+    // same as the stateless leg it came from.
+    if (!statePayload.pendingConfirmation) {
+      const gateKeeper = await KeyVaultsGateKeeper.initWithEnvKey();
+      try {
+        await ScmIdentityModel.upsert(
+          db,
+          {
+            credentials: {
+              accessToken: authorization.accessToken,
+              refreshToken: authorization.refreshToken,
+              refreshTokenExpiresAt: authorization.refreshTokenExpiresAt,
+            },
+            externalLogin: authorization.user.login,
+            externalUserId: authorization.user.externalId,
+            metadata: {
+              avatarUrl: authorization.user.avatarUrl,
+              email: authorization.user.email ?? undefined,
+            },
+            provider: 'github',
+            tokenExpiresAt: authorization.expiresAt ? new Date(authorization.expiresAt) : null,
+            userId,
+          },
+          gateKeeper,
+        );
+      } catch (error) {
+        // The unique index on (provider, external_user_id) fires when this GitHub
+        // account is already someone else's identity.
+        log('identity upsert failed for %s: %O', authorization.user.login, error);
+        return redirectToSettings({ error: 'identity_taken' }, returnTo);
+      }
+    }
+
+    installedBy = { login: authorization.user.login, userId: authorization.user.externalId };
+  } else if (!heldByScope) {
+    // No proof of access, and binding would move the installation into this
+    // scope (a new, revoked or foreign row). Get the proof first, once; a
+    // second trip without a code means the user did not authorize.
+    if (scmEnv.ENABLED_GITHUB_APP_OAUTH && !statePayload.installationId) {
+      const redirect = await redirectToAuthorize({
+        installationId,
+        lobeUserId: userId,
+        pendingConfirmation: statePayload.pendingConfirmation,
+        returnTo,
+        workspaceId,
+      });
+      if (redirect) return redirect;
+    }
+    log('installation %s arrived without proof of access; refusing to bind', installationId);
+    return redirectToSettings({ error: 'authorization_required' }, returnTo);
+  }
+
+  if (statePayload.pendingConfirmation) {
+    return redirectToPendingClaim(installationId, userId, returnTo);
+  }
+
+  // Binding moves the row's scope, so an installation that already belongs
+  // to someone else is never taken over from here — whoever holds it has to
+  // disconnect it first. (Access is proven by now, but the owner still decides.)
+  if (bound && !bound.revokedAt && !heldByScope) {
     log('installation %s is connected elsewhere; refusing to rebind', installationId);
     return redirectToSettings({ error: 'installation_taken' }, returnTo);
+  }
+
+  let snapshot: InstallationSnapshot;
+  try {
+    snapshot = await fetchGitHubInstallation(installationId);
+  } catch (error) {
+    log('fetch installation %s failed: %O', installationId, error);
+    return redirectToSettings({ error: 'installation_fetch_failed' }, returnTo);
   }
 
   const installation = await ScmInstallationModel.bind(db, {

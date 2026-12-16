@@ -32,6 +32,8 @@ import {
   FrameCountSliderInput,
   FrameDurationSliderInput,
   ImageNum,
+  ImageTaskSelect,
+  LayerCountSelect,
   ModerationSelect,
   OutputCompressionSlider,
   OutputFormatSelect,
@@ -197,6 +199,9 @@ const PromptInput = ({ showTitle = false }: PromptInputProps) => {
   const isSupportFrameCount = useImageStore(isSupportedParamSelector('frameCount'));
   const isSupportFrameDurationMs = useImageStore(isSupportedParamSelector('frameDurationMs'));
   const isAnimatedOutput = useImageStore(imageGenerationConfigSelectors.isAnimatedOutput);
+  const isSupportImageTask = useImageStore(isSupportedParamSelector('imageTask'));
+  const isLayerTask = useImageStore(imageGenerationConfigSelectors.isLayerTask);
+  const isSupportLayerCount = useImageStore(isSupportedParamSelector('layerCount'));
   const isLogin = useUserStore(authSelectors.isLogin);
   const enabledImageModelList = useAiInfraStore(aiProviderSelectors.enabledImageModelList);
   const isModelConfigReady = useAiInfraStore((s) =>
@@ -308,7 +313,8 @@ const PromptInput = ({ showTitle = false }: PromptInputProps) => {
       {showTitle && <PromptTitle />}
       <GenerationModelNotice notice={modelNotice} ns={'image'} />
       <GenerationPromptInput
-        disableGenerate={!isInit || isModelUnavailable}
+        // Splitting into layers works on an existing image, so wait for a reference
+        disableGenerate={!isInit || isModelUnavailable || (isLayerTask && !hasRefImages)}
         disabled={!canCreate}
         generateLabel={t('generation.actions.generate')}
         generatingLabel={t('generation.status.generating')}
@@ -368,6 +374,18 @@ const PromptInput = ({ showTitle = false }: PromptInputProps) => {
                     <Flexbox gap={6}>
                       <Text fontSize={12}>{t('config.background.label')}</Text>
                       <BackgroundSelect />
+                    </Flexbox>
+                  )}
+                  {isSupportImageTask && (
+                    <Flexbox gap={6}>
+                      <Text fontSize={12}>{t('config.imageTask.label')}</Text>
+                      <ImageTaskSelect />
+                    </Flexbox>
+                  )}
+                  {isLayerTask && isSupportLayerCount && (
+                    <Flexbox gap={6}>
+                      <Text fontSize={12}>{t('config.layerCount.label')}</Text>
+                      <LayerCountSelect />
                     </Flexbox>
                   )}
                   {isSupportQuality && (
@@ -461,20 +479,29 @@ const PromptInput = ({ showTitle = false }: PromptInputProps) => {
                 </Flexbox>
               }
             />
-            <Action
-              icon={Images}
-              title={t('config.imageNum.label')}
-              trigger={'click'}
-              popover={{
-                content: <ImageNum />,
-                minWidth: 220,
-                title: t('config.imageNum.label'),
-              }}
-            />
+            {/* A layer decomposition runs once per batch, so there is no count to pick */}
+            {!isLayerTask && (
+              <Action
+                icon={Images}
+                title={t('config.imageNum.label')}
+                trigger={'click'}
+                popover={{
+                  content: <ImageNum />,
+                  minWidth: 220,
+                  title: t('config.imageNum.label'),
+                }}
+              />
+            )}
           </Flexbox>
         }
         placeholder={
-          hasRefImages ? t('config.prompt.placeholderWithRef') : t('config.prompt.placeholder')
+          isLayerTask
+            ? hasRefImages
+              ? t('config.prompt.placeholderLayers')
+              : t('config.prompt.placeholderLayersNoRef')
+            : hasRefImages
+              ? t('config.prompt.placeholderWithRef')
+              : t('config.prompt.placeholder')
         }
         rightActions={
           <>

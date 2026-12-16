@@ -7,12 +7,16 @@ import { useInstallResult } from '../useInstallResult';
 
 const KNOWN_ERRORS = new Set([
   'connect_from_lobehub',
+  'installation_lookup_failed',
+  'multiple_installations',
+  'authorization_required',
   'exchange_failed',
   'identity_taken',
   'installation_fetch_failed',
-  'installation_lookup_failed',
+  'installation_not_yours',
+  'installation_taken',
   'missing_installation',
-  'multiple_installations',
+  'session_mismatch',
   'workspace_forbidden',
 ]);
 
@@ -30,8 +34,9 @@ export const useGithubInstallResult = (onBound: () => void) => {
     // An installation that reached the callback without our state (started
     // on github.com) is not bound until the user confirms it here. `pending`
     // is the single-use claim that callback minted, not an installation id;
-    // the server only issues one for an installation this user does not
-    // already have, so a connected account never reaches this dialog.
+    // the server only issues one after the user's GitHub authorization showed
+    // access to an installation this user does not already have, so a
+    // connected account never reaches this dialog.
     if (pending) {
       confirmModal({
         cancelText: t('cancel', { ns: 'common' }),
