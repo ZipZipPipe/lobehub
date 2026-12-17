@@ -50,6 +50,7 @@ const CARRIED_TEXT_KEYS: RuntimeMusicGenParamsKeys[] = [
   'style',
   'negativeStyle',
   'referenceAudioUrl',
+  'referenceImageUrl',
 ];
 
 /**

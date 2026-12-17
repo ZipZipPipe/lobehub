@@ -46,6 +46,7 @@ const canSubmit = (s: MusicGenerationConfigState) => {
     hasText(params.prompt) ||
     hasLyrics ||
     hasText(params.style) ||
+    hasText(params.referenceImageUrl) ||
     hasText(params.referenceAudioUrl)
   );
 };

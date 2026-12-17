@@ -16,6 +16,7 @@ export default {
   'config.negativeStyle.placeholder': 'e.g. heavy metal, screaming',
   'config.prompt.minLength': 'Describe the song in at least {{count}} characters',
   'config.prompt.placeholder': 'Describe the song: genre, mood, instruments, vocals',
+  'config.referenceImage.label': 'Reference image URL',
   'config.referenceAudio.hint': '{{min}}s – {{max}}s, up to {{size}} MB',
   'config.referenceAudio.invalidUrl': 'Enter a URL that starts with http:// or https://',
   'config.referenceAudio.label': 'Reference audio',

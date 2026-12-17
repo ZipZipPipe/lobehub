@@ -29,7 +29,7 @@ const isSupported = musicGenerationConfigSelectors.isSupportedParam;
 interface TextParamProps {
   disabled?: boolean;
   label: string;
-  paramName: 'negativeStyle' | 'style' | 'title';
+  paramName: 'referenceImageUrl' | 'negativeStyle' | 'style' | 'title';
   placeholder: string;
 }
 
@@ -136,9 +136,10 @@ const MusicParams = memo<MusicParamsProps>(({ disabled }) => {
   const supportsLyrics = useMusicStore(isSupported('lyrics'));
   const supportsInstrumental = useMusicStore(isSupported('instrumental'));
   const supportsAutoLyrics = useMusicStore(isSupported('autoLyrics'));
+  const supportsImage = useMusicStore(isSupported('referenceImageUrl'));
   const supportsReferenceAudio = useMusicStore(isSupported('referenceAudioUrl'));
 
-  const hasTextRow = supportsTitle || supportsStyle || supportsNegativeStyle;
+  const hasTextRow = supportsImage || supportsTitle || supportsStyle || supportsNegativeStyle;
   const hasSwitches = supportsInstrumental || supportsAutoLyrics;
 
   if (!hasTextRow && !supportsLyrics && !hasSwitches && !supportsReferenceAudio) return null;
@@ -148,6 +149,14 @@ const MusicParams = memo<MusicParamsProps>(({ disabled }) => {
       {supportsReferenceAudio && <ReferenceAudio disabled={disabled} />}
       {hasTextRow && (
         <Flexbox horizontal gap={8} wrap={'wrap'}>
+          {supportsImage && (
+            <TextParam
+              disabled={disabled}
+              label={t('config.referenceImage.label')}
+              paramName={'referenceImageUrl'}
+              placeholder={'https://…'}
+            />
+          )}
           {supportsTitle && (
             <TextParam
               disabled={disabled}

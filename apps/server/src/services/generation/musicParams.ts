@@ -23,6 +23,7 @@ export const musicParamsInputSchema = z
     negativeStyle: z.string().max(MAX_SHORT_TEXT_LENGTH).nullish(),
     prompt: z.string().max(MAX_PROMPT_LENGTH).default(''),
     referenceAudioUrl: z.string().url().nullish(),
+    referenceImageUrl: z.string().url().nullish(),
     sampleRate: z.number().int().positive().optional(),
     style: z.string().max(MAX_SHORT_TEXT_LENGTH).nullish(),
     title: z.string().max(MAX_SHORT_TEXT_LENGTH).nullish(),
@@ -53,6 +54,7 @@ export const validateMusicParams = (
     !hasText(params.prompt) &&
     !hasText(params.lyrics) &&
     !hasText(params.style) &&
+    !hasText(params.referenceImageUrl) &&
     !hasText(params.referenceAudioUrl)
   ) {
     errors.push('Provide a prompt, lyrics, style or reference audio');
@@ -133,6 +135,7 @@ export const toRuntimeMusicParams = (params: MusicParamsInput): MusicGenerationP
   if (hasText(params.style)) result.style = params.style!;
   if (hasText(params.negativeStyle)) result.negativeStyle = params.negativeStyle!;
   if (hasText(params.referenceAudioUrl)) result.referenceAudioUrl = params.referenceAudioUrl!;
+  if (hasText(params.referenceImageUrl)) result.referenceImageUrl = params.referenceImageUrl!;
   if (params.instrumental !== undefined) result.instrumental = params.instrumental;
   if (params.autoLyrics !== undefined) result.lyricsOptimizer = params.autoLyrics;
   if (params.format) result.format = params.format;

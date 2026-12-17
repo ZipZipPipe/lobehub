@@ -83,6 +83,8 @@ export const MusicModelParamsMetaSchema = z.object({
     })
     .optional(),
 
+  referenceImageUrl: nullableStringParam.optional(),
+
   /** Reference audio the model covers or follows. */
   referenceAudioUrl: z
     .object({
@@ -148,6 +150,7 @@ export interface RuntimeMusicGenParams {
   negativeStyle?: string | null;
   prompt: string;
   referenceAudioUrl?: string | null;
+  referenceImageUrl?: string | null;
   sampleRate?: number;
   style?: string | null;
   title?: string | null;

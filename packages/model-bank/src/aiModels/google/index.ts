@@ -2,6 +2,7 @@ import { nanoBanana3Parameters } from '../../const/imageParameters';
 import type { AIChatModelCard } from '../../types';
 import { gemini25ChatModels } from './gemini25';
 import { googleImageModels } from './image';
+import { googleMusicModels } from './music';
 import { googleTTSModels } from './tts';
 import { googleVideoModels } from './video';
 
@@ -1099,6 +1100,7 @@ export const allModels = [
   ...googleImageModels,
   ...googleVideoModels,
   ...googleTTSModels,
+  ...googleMusicModels,
 ];
 
 export default allModels;

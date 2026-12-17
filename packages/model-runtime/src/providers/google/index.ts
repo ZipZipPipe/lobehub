@@ -31,6 +31,7 @@ import type {
 } from '../../types';
 import { AgentRuntimeErrorType } from '../../types/error';
 import type { CreateImagePayload, CreateImageResponse } from '../../types/image';
+import type { CreateMusicOptions, CreateMusicPayload } from '../../types/music';
 import type { ProviderResponseDiagnostics } from '../../types/providerDiagnostics';
 import type { TextToSpeechOptions, TextToSpeechPayload } from '../../types/tts';
 import type {
@@ -52,6 +53,7 @@ import {
 } from '../../utils/signatureScope';
 import { systemPromptText } from '../../utils/systemPromptText';
 import { createGoogleImage } from './createImage';
+import { createGoogleMusic } from './createMusic';
 import { createGeminiSpeech } from './createSpeech';
 import { createGoogleVideo, isGeminiOmniVideoModel, pollGoogleVideoOperation } from './createVideo';
 import { createGoogleGenerateObject, createGoogleGenerateObjectWithTools } from './generateObject';
@@ -391,6 +393,14 @@ export class LobeGoogleAI implements LobeRuntimeAI {
       pricingModel: payload.model,
       routingModel: payload.model,
     });
+  }
+
+  async createMusic(payload: CreateMusicPayload, options?: CreateMusicOptions) {
+    return createGoogleMusic(
+      this.client,
+      withMappedModelId(payload, this.modelIdMappingOptions),
+      options,
+    );
   }
 
   async createVideo(payload: CreateVideoPayload): Promise<CreateVideoResult> {

@@ -24,6 +24,7 @@
   "config.referenceAudio.uploadFailed": "上传失败，请重试",
   "config.referenceAudio.uploading": "上传中…",
   "config.referenceAudio.urlPlaceholder": "或粘贴音频链接后按回车",
+  "config.referenceImage.label": "参考图片链接",
   "config.sampleRate.label": "采样率",
   "config.style.label": "风格",
   "config.style.placeholder": "例如：合成器浪潮、女声、120 BPM",

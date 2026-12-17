@@ -27,6 +27,7 @@ export interface MusicGenerationParams {
   referenceAudioBase64?: string;
   /** Publicly reachable reference audio URL */
   referenceAudioUrl?: string;
+  referenceImageUrl?: string;
   /** Output sample rate */
   sampleRate?: number;
   /** Receive the audio as a server-sent event stream and assemble it */

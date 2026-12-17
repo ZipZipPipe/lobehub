@@ -24,6 +24,7 @@
   "config.referenceAudio.uploadFailed": "Upload failed. Please try again.",
   "config.referenceAudio.uploading": "Uploading…",
   "config.referenceAudio.urlPlaceholder": "Or paste an audio URL and press Enter",
+  "config.referenceImage.label": "Reference image URL",
   "config.sampleRate.label": "Sample rate",
   "config.style.label": "Style",
   "config.style.placeholder": "e.g. synthwave, female vocals, 120 BPM",
