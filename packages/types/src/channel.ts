@@ -135,6 +135,13 @@ export type ChannelMemberMetadata = Record<string, unknown> & {
    */
   notificationsMuted?: boolean;
   /**
+   * The member is timed out here until this ISO time, or for good when `'permanent'`: it cannot
+   * post or react, and an Agent is not woken, not even by an @mention. An admin sets and clears
+   * it; a past time has simply lapsed and needs no cleanup. Kept here, not in `config`, because a
+   * person's member row carries no config.
+   */
+  timeoutUntil?: string;
+  /**
    * Worktrees per conversation branch that were dropped because their folder disappeared from
    * the device. The next worktree for that branch gets a new git branch name, since the old
    * branch still exists and `git worktree add -b` refuses it.
@@ -549,6 +556,8 @@ export interface ChannelThreadSummary {
   run: ChannelThreadRun | null;
   status: ChannelThreadStatus;
   threadId: string;
+  /** Explicit short title set on the Thread, if any. */
+  title?: string | null;
 }
 
 /** Opens a new Thread in the current Channel and gives an Agent its first request there. */
@@ -564,6 +573,19 @@ export interface ChannelCreateThreadParams {
 export interface ChannelCreatedThread {
   agent: { agentId: string; name: string };
   messageId: string;
+  threadId: string;
+  title: string;
+}
+
+/** Renames an existing Thread in the current Channel. */
+export interface ChannelRenameThreadParams {
+  /** Thread to rename (from `listThreads`); omit to rename the Thread you are answering in. */
+  threadId?: string;
+  /** New short title for the Thread. */
+  title: string;
+}
+
+export interface ChannelRenamedThread {
   threadId: string;
   title: string;
 }

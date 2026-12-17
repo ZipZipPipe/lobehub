@@ -1,4 +1,5 @@
 import { AgentManagementIdentifier } from '@lobechat/builtin-tool-agent-management';
+import type { UIChatMessage } from '@lobechat/types';
 import { act } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -299,7 +300,6 @@ describe('Generation Actions', () => {
       vi.mocked(useChatStore.getState).mockReturnValue({
         dbMessagesMap: {},
         messagesMap: {},
-        dbMessagesMap: {},
         operations: {},
         operationsByMessage: {},
         topicDataMap: {},
@@ -775,7 +775,6 @@ describe('Generation Actions', () => {
         resolveDelete = resolve;
       });
       const chatState: any = {
-        dbMessagesMap: {},
         dbMessagesMap: { [oldContextKey]: [oldUserMessage, oldAssistantMessage] },
         messagesMap: { [oldContextKey]: [oldUserMessage, oldAssistantMessage] },
         operations: {},
@@ -1376,7 +1375,6 @@ describe('Generation Actions', () => {
       vi.mocked(useChatStore.getState).mockReturnValue({
         dbMessagesMap: {},
         messagesMap: {},
-        dbMessagesMap: {},
         operations: {
           'stale-op': {
             id: 'stale-op',
@@ -1683,7 +1681,9 @@ describe('Generation Actions', () => {
         // The same editor may amend its draft before retrying the failed preparation.
         vi.spyOn(messageService, 'updateMessage').mockResolvedValue({ success: true });
         edit.content = 'amended prompt';
-        const rows = [{ content: 'amended prompt', id: 'branch-user', role: 'user' as const }];
+        const rows = [
+          { content: 'amended prompt', id: 'branch-user', role: 'user' as const },
+        ] as unknown as UIChatMessage[];
         const state = useChatStore.getState();
         vi.mocked(state.prefetchMessages).mockImplementation(async () => {
           state.messagesMap[messageMapKey(target)] = rows;

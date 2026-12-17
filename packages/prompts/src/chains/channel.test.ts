@@ -183,7 +183,7 @@ describe('Channel request prompt', () => {
         cutoffSequence: 1,
         messages: [{ ...report, contentLength: 27, truncated: false }],
         nextBeforeSequence: null,
-      }).messages[0],
+      }).messages?.[0],
     ).toMatchObject({ exchange: 'chn_pair' });
   });
 
@@ -375,7 +375,7 @@ describe('Channel request prompt', () => {
         cutoffSequence: 1,
         messages: [{ ...relayed, contentLength: 18, truncated: false }],
         nextBeforeSequence: null,
-      }).messages[0],
+      }).messages?.[0],
     ).toMatchObject({ via: 'Project Agent' });
   });
 
@@ -399,7 +399,7 @@ describe('Channel request prompt', () => {
         cutoffSequence: 1,
         messages: [{ ...spoken, contentLength: 21, truncated: false }],
         nextBeforeSequence: null,
-      }).messages[0],
+      }).messages?.[0],
     ).toMatchObject({ voice: '12s' });
   });
 
@@ -593,8 +593,10 @@ describe('channel instructions per runtime', () => {
       'lh channel post',
       '--channel <channelId>',
       '--user <userId>',
-      'lh channel create-thread',
-      'lh channel threads',
+      'lh channel thread create',
+      'lh channel thread list',
+      'lh channel thread rename',
+      'lh channel thread archive',
       'lh card render',
       'lh file upload',
       'lh connector request',

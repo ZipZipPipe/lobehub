@@ -556,6 +556,9 @@ export const TRPC_NAMESPACE_API_KEY_RULES: Record<string, TrpcNamespaceScopeRule
   linear: 'blocked',
   // Public posts only; nothing of the user's.
   linkPreview: 'open',
+  // live surface runs execute scripts in a sandbox, so restricted keys may read
+  // surfaces and run snapshots but not mutate or trigger refreshes
+  liveSurface: rw('agent:read', null),
   llmGenerationTracing: 'blocked',
   market: rw('agent:read', 'agent:write'),
   // tool execution inside a chat run
@@ -833,6 +836,11 @@ export const TRPC_BLOCKED_PATH_PREFIXES: string[] = [
   // third-party accounts, and authorize / refresh / revoke those links —
   // connector management, same class as `market.creds.` and composio
   'market.connect',
+  // Market MCP publisher & GitHub-binding management: authorizes/revokes the
+  // user's personal GitHub OAuth connection and publishes/unpublishes/deletes
+  // public Marketplace listings — account-level publisher authority, never
+  // granted to restricted API keys or device agent runs (`caller:act`).
+  'market.mcp.',
   // the GitHub picker reads the user's connected GitHub account (private
   // repositories and branches) through their OAuth grant — connector data
   // outside the agent domain the rest of `environment` belongs to
