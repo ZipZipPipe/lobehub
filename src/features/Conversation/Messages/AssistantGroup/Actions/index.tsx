@@ -10,8 +10,8 @@ import {
   type MessageActionSlot,
 } from '../../components/MessageActionBar';
 
-const DEFAULT_BAR_WITH_TOOLS: MessageActionSlot[] = ['delAndRegenerate', 'copy', 'tts'];
-const DEFAULT_BAR: MessageActionSlot[] = ['edit', 'copy', 'tts'];
+const DEFAULT_BAR_WITH_TOOLS: MessageActionSlot[] = ['delAndRegenerate', 'copy'];
+const DEFAULT_BAR: MessageActionSlot[] = ['edit', 'copy'];
 // Ids for tracing sit one level down, as in the single assistant message menu.
 const ADVANCED_GROUP: MessageActionSlot = {
   children: ['copyMessageId', 'copyOperationId'],
@@ -24,8 +24,6 @@ const DEFAULT_MENU: MessageActionSlot[] = [
   'fork',
   'branching',
   'collapse',
-  'divider',
-  'tts',
   'divider',
   'share',
   'select',

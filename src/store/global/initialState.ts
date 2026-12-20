@@ -35,7 +35,6 @@ export enum ChatSettingsTabs {
   Opening = 'opening',
   Plugin = 'plugin',
   Prompt = 'prompt',
-  TTS = 'tts',
 }
 
 export enum GroupSettingsTabs {

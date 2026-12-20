@@ -162,7 +162,7 @@ const UserMessage = memo<UserMessageProps>(({ id, disableEditing, index }) => {
       headerLine={replyLine && <ReplyHeaderLine line={replyLine} />}
       id={id}
       message={content}
-      messageExtra={<UserMessageExtra content={content} extra={extra} id={id} />}
+      messageExtra={<UserMessageExtra extra={extra} id={id} />}
       placement={'right'}
       showAvatar={showSender}
       showTitle={showSender && !scmSource && !mcpSource}

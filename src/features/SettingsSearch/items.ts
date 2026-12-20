@@ -14,7 +14,6 @@ export interface SettingsSearchContext {
   enableBusinessFeatures: boolean;
   enableChannels: boolean;
   enableComposio: boolean;
-  enableSTT: boolean;
   /** Whether the signed-in user has an email on their profile */
   hasEmail: boolean;
   hideDocs: boolean;
@@ -640,13 +639,6 @@ export const SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
     labelKey: 'systemAgent.channelRouting.title',
     tab: SettingsTabs.ServiceModel,
     visible: (ctx) => ctx.enableChannels,
-  },
-  {
-    anchor: 'service-model-tts',
-    keywords: ['tts', 'tts settings', 'voice', 'speech', 'text to speech'],
-    labelKey: 'settingTTS.openai.ttsModel',
-    tab: SettingsTabs.ServiceModel,
-    visible: (ctx) => ctx.enableSTT,
   },
   {
     anchor: 'service-model-image',

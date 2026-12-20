@@ -24,7 +24,7 @@ import { resolveTargetDeviceId } from '@/helpers/agentWorkingDirectory';
 import { globalAgentContextManager } from '@/helpers/GlobalAgentContextManager';
 
 import { type AgentStoreState } from '../initialState';
-import { agentSelectors, resolveAgentTTSVoice } from './selectors';
+import { agentSelectors } from './selectors';
 
 /**
  * Selectors that get agent config by agentId parameter.
@@ -63,9 +63,9 @@ const getAgentTTSById =
     agentSelectors.getAgentConfigById(agentId)(s)?.tts || DEFAUTT_AGENT_TTS_CONFIG;
 
 const getAgentTTSVoiceById =
-  (agentId: string, lang: string) =>
+  (agentId: string) =>
   (s: AgentStoreState): string =>
-    resolveAgentTTSVoice(getAgentTTSById(agentId)(s), lang);
+    getAgentTTSById(agentId)(s).voice?.openai || 'alloy';
 
 const getAgentConfigErrorById =
   (agentId: string) =>

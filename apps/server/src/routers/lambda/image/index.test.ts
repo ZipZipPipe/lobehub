@@ -114,6 +114,10 @@ vi.mock('@/business/server/image-generation/chargeAfterGenerate', () => ({
   chargeAfterGenerate: (params: any) => mockChargeAfterGenerate(params),
 }));
 
+vi.mock('@/business/server/image-generation/resolveImageModel', () => ({
+  resolveBusinessImageModel: vi.fn().mockResolvedValue(undefined),
+}));
+
 // The failure-reconciliation path is gated on ENABLE_BUSINESS_FEATURES, which
 // is false in the OSS default const package.
 vi.mock('@lobechat/business-const', async (importOriginal) => ({
@@ -1095,42 +1099,43 @@ describe('imageRouter', () => {
       expect(result.success).toBe(true);
     });
 
-    describe('development environment URL conversion', () => {
-      beforeEach(() => {
-        vi.stubEnv('NODE_ENV', 'development');
-      });
-
+    describe('reference URL conversion', () => {
       afterEach(() => {
         vi.unstubAllEnvs();
       });
 
-      it('should convert single imageUrl to S3 URL in development mode', async () => {
-        mockGetKeyFromFullUrl.mockResolvedValue('files/image-key.jpg');
-        mockGetFullFileUrl.mockResolvedValue('https://s3.amazonaws.com/bucket/files/image-key.jpg');
+      it.each([
+        ['development', 'test-provider', true],
+        ['production', 'xai', true],
+        ['production', 'test-provider', false],
+      ] as const)(
+        'resolves runtime URLs selectively in %s for %s',
+        async (env, provider, direct) => {
+          vi.stubEnv('NODE_ENV', env);
+          const imageUrl =
+            env === 'development' ? 'http://localhost:3000/f/id' : 'https://app.example/f/id';
+          const key = 'files/image-key.jpg';
+          const fullUrl = 'https://storage.example/files/image-key.jpg';
+          mockGetKeyFromFullUrl.mockResolvedValue(key);
+          mockGetFullFileUrl.mockResolvedValue(fullUrl);
 
-        const ctx = createMockCtx();
-        const input = createDefaultInput({
-          params: {
-            prompt: 'test prompt',
-            imageUrl: 'http://localhost:3000/f/file-id',
-          },
-        });
+          const params = { imageUrl, prompt: 'test prompt' };
+          const caller = imageRouter.createCaller(createMockCtx());
+          const result = await caller.createImage(createDefaultInput({ params, provider }));
 
-        const caller = imageRouter.createCaller(ctx);
-        const result = await caller.createImage(input);
-
-        expect(result.success).toBe(true);
-        expect(mockAsyncCallerCreateImage).toHaveBeenCalledWith(
-          expect.objectContaining({
-            params: {
-              prompt: 'test prompt',
-              imageUrl: 'https://s3.amazonaws.com/bucket/files/image-key.jpg',
-            },
-          }),
-        );
-      });
+          expect(result.success).toBe(true);
+          expect(mockGetFullFileUrl).toHaveBeenCalledTimes(direct ? 1 : 0);
+          expect(mockInsertValues[0]).toMatchObject({ config: { ...params, imageUrl: key } });
+          expect(mockAsyncCallerCreateImage).toHaveBeenCalledWith(
+            expect.objectContaining({
+              params: { ...params, imageUrl: direct ? fullUrl : imageUrl },
+            }),
+          );
+        },
+      );
 
       it('should convert multiple imageUrls to S3 URLs in development mode', async () => {
+        vi.stubEnv('NODE_ENV', 'development');
         mockGetKeyFromFullUrl
           .mockResolvedValueOnce('files/image1.jpg')
           .mockResolvedValueOnce('files/image2.jpg');
@@ -1164,6 +1169,7 @@ describe('imageRouter', () => {
       });
 
       it('should not convert URLs when getFullFileUrl returns null', async () => {
+        vi.stubEnv('NODE_ENV', 'development');
         mockGetKeyFromFullUrl.mockResolvedValue('files/image-key.jpg');
         mockGetFullFileUrl.mockResolvedValue(null);
 

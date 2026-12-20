@@ -60,8 +60,6 @@ export interface SettingsSearchCategoryGroup {
 export interface SettingsSearchScope {
   /** Visible sidebar groups — tab entries and tab visibility come from here */
   categoryGroups: SettingsSearchCategoryGroup[];
-  /** The personal Service Model page renders OpenAI TTS. */
-  includeTTS?: boolean;
   /**
    * Tabs that also get item-level and catalog entries (provider names, IM
    * channels, …). Defaults to every visible tab.
@@ -131,13 +129,12 @@ export const useSettingsSearch = (
   const { t } = useTranslation(['setting', 'labs', 'electron', 'subscription', 'spend', 'auth']);
   const {
     categoryGroups,
-    includeTTS,
     itemTabs,
     keywordOwnerTabs,
     mergedTabs,
     providerUrl = getPersonalProviderUrl,
   } = scope;
-  const { enableSTT, hideDocs, showAiImage } = useServerConfigStore(featureFlagsSelectors);
+  const { hideDocs, showAiImage } = useServerConfigStore(featureFlagsSelectors);
   const enableBusinessFeatures = useServerConfigStore(serverConfigSelectors.enableBusinessFeatures);
   const enableChannels = useChannelsEnabled();
   const enableComposio = useServerConfigStore(serverConfigSelectors.enableComposio);
@@ -157,7 +154,6 @@ export const useSettingsSearch = (
       enableBusinessFeatures: !!enableBusinessFeatures,
       enableChannels,
       enableComposio: !!enableComposio,
-      enableSTT: !!includeTTS && !!enableSTT,
       hasEmail,
       hideDocs: !!hideDocs,
       isDesktop,
@@ -311,10 +307,8 @@ export const useSettingsSearch = (
     enableBusinessFeatures,
     enableChannels,
     enableComposio,
-    enableSTT,
     hasEmail,
     hideDocs,
-    includeTTS,
     isLogin,
     showAiImage,
   ]);

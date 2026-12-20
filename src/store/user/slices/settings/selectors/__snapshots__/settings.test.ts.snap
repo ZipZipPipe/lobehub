@@ -183,9 +183,8 @@ exports[`settingsSelectors > defaultAgent > should merge DEFAULT_AGENT and s.set
     "systemRole": "user",
     "tts": {
       "showAllLocaleVoice": false,
-      "ttsService": "elevenlabs",
+      "ttsService": "openai",
       "voice": {
-        "elevenlabs": "OEyxkK9dZHAF59ZRc5c2",
         "openai": "alloy",
       },
     },
@@ -231,9 +230,8 @@ exports[`settingsSelectors > defaultAgentConfig > should merge DEFAULT_AGENT_CON
   "systemRole": "custom role",
   "tts": {
     "showAllLocaleVoice": false,
-    "ttsService": "elevenlabs",
+    "ttsService": "openai",
     "voice": {
-      "elevenlabs": "OEyxkK9dZHAF59ZRc5c2",
       "openai": "alloy",
     },
   },

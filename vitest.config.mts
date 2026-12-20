@@ -35,9 +35,6 @@ const alias = {
   // TODO: after refactor the errorResponse, we can remove it
   '@/utils/errorResponse': resolve(__dirname, './src/utils/errorResponse'),
   '@/utils/unzipFile': resolve(__dirname, './src/utils/unzipFile'),
-  // apps/server imports this from packages/utils; keep it above the
-  // '@/utils/server' pin so the prefix alias doesn't shadow it.
-  '@/utils/server/response': resolve(__dirname, './packages/utils/src/server/response'),
   '@/utils/server': resolve(__dirname, './src/utils/server'),
   // apps/auth sits outside the root tsconfig's include, so its files get no path
   // mapping from tsconfigPaths — pin the one server util its worker shares.

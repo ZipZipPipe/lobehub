@@ -3555,8 +3555,6 @@
   "transferMigration.topicPendingCopy.title": "This topic is copying",
   "translate.action": "Translate",
   "translate.clear": "Clear translation",
-  "tts.action": "Text-to-Speech",
-  "tts.clear": "Clear Speech",
   "turnProcess.done_one": "Ran {{count}} step",
   "turnProcess.done_other": "Ran {{count}} steps",
   "turnProcess.ranFor_one": "Ran {{count}} step ({{duration}})",

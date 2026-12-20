@@ -23,11 +23,7 @@ import { useAgentGroupStore } from '@/store/agentGroup';
 import { agentGroupSelectors } from '@/store/agentGroup/selectors';
 import { useGlobalStore } from '@/store/global';
 import { useUserStore } from '@/store/user';
-import {
-  authSelectors,
-  userGeneralSettingsSelectors,
-  userProfileSelectors,
-} from '@/store/user/selectors';
+import { userGeneralSettingsSelectors, userProfileSelectors } from '@/store/user/selectors';
 import { useDensity } from '@/styles/density';
 import { sx } from '@/styles/sx';
 
@@ -42,8 +38,6 @@ import {
 import type { SteerContinuation } from '../../store/slices/data/steerChains';
 import InterruptedHint from '../Assistant/components/InterruptedHint';
 import ActionRowSpacer from '../components/ActionRowSpacer';
-import ExtraContainer from '../components/Extras/ExtraContainer';
-import TTS from '../components/Extras/TTS';
 import Usage from '../components/Extras/Usage';
 import { usageModelVars } from '../components/Extras/Usage/vars.stylex';
 import MessageBranch from '../components/MessageBranch';
@@ -161,7 +155,6 @@ const GroupMessage = memo<GroupMessageProps>(
       model,
       provider,
       branch,
-      extra,
       metadata,
       signalCallbacks,
     } = item;
@@ -290,7 +283,6 @@ const GroupMessage = memo<GroupMessageProps>(
     const interrupted = groupInterrupted || blockInterrupted;
 
     const showMessageUsage = useUserStore(userGeneralSettingsSelectors.showMessageUsage);
-    const isLogin = useUserStore(authSelectors.isLogin);
     const { compact } = useDensity();
     const addReaction = useConversationStore((s) => s.addReaction);
     const removeReaction = useConversationStore((s) => s.removeReaction);
@@ -480,16 +472,6 @@ const GroupMessage = memo<GroupMessageProps>(
           </div>
         )}
         {interrupted && <InterruptedHint />}
-        {isLogin && contentId && extra?.tts && (
-          <ExtraContainer>
-            <TTS
-              content={lastAssistantMsg?.content || ''}
-              id={id}
-              loading={isGroupGenerating}
-              {...extra.tts}
-            />
-          </ExtraContainer>
-        )}
         {footerRender}
         <Suspense fallback={null}>
           {editing && contentId && <EditState content={lastAssistantMsg?.content} id={contentId} />}

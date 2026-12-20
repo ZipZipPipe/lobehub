@@ -21,7 +21,6 @@ import {
   type MetaData,
   type RuntimeEnvConfig,
 } from '@lobechat/types';
-import { VoiceList } from '@lobehub/tts';
 
 import { DEFAULT_OPENING_QUESTIONS } from '@/features/AgentSetting/store/selectors';
 import { resolveTargetDeviceId } from '@/helpers/agentWorkingDirectory';
@@ -221,33 +220,8 @@ const currentAgentTTS = (s: AgentStoreState): LobeAgentTTSConfig => {
   return config?.tts || DEFAUTT_AGENT_TTS_CONFIG;
 };
 
-export const resolveAgentTTSVoice = (tts: LobeAgentTTSConfig, lang: string): string => {
-  const { voice, ttsService } = tts;
-  const voiceList = new VoiceList(lang);
-
-  switch (ttsService) {
-    case 'openai': {
-      return voice?.openai || (VoiceList.openaiVoiceOptions?.[0].value as string) || 'alloy';
-    }
-    case 'edge': {
-      return voice?.edge || (voiceList.edgeVoiceOptions?.[0].value as string) || 'alloy';
-    }
-    case 'microsoft': {
-      return voice?.microsoft || (voiceList.microsoftVoiceOptions?.[0].value as string) || 'alloy';
-    }
-    case 'elevenlabs': {
-      return voice?.elevenlabs || 'OEyxkK9dZHAF59ZRc5c2';
-    }
-    default: {
-      return 'alloy';
-    }
-  }
-};
-
-const currentAgentTTSVoice =
-  (lang: string) =>
-  (s: AgentStoreState): string =>
-    resolveAgentTTSVoice(currentAgentTTS(s), lang);
+const currentAgentTTSVoice = (s: AgentStoreState): string =>
+  currentAgentTTS(s).voice?.openai || 'alloy';
 
 const currentEnabledKnowledge = (s: AgentStoreState) => {
   const knowledgeBases = currentAgentKnowledgeBases(s);

@@ -10,8 +10,8 @@ import {
   type MessageActionSlot,
 } from '../../components/MessageActionBar';
 
-const DEFAULT_BAR_WITH_TOOLS: MessageActionSlot[] = ['delAndRegenerate', 'copy', 'tts'];
-const DEFAULT_BAR: MessageActionSlot[] = ['edit', 'copy', 'tts'];
+const DEFAULT_BAR_WITH_TOOLS: MessageActionSlot[] = ['delAndRegenerate', 'copy'];
+const DEFAULT_BAR: MessageActionSlot[] = ['edit', 'copy'];
 // The developer-facing actions live one level down, under Advanced: they are
 // rare (and eval capture is gated on Labs), so flat they were noise in the menu
 // that every user opens. It sits with the other utilities rather than after Delete —
@@ -29,7 +29,6 @@ const DEFAULT_MENU: MessageActionSlot[] = [
   'branching',
   'collapse',
   'divider',
-  'tts',
   'translate',
   'divider',
   'share',

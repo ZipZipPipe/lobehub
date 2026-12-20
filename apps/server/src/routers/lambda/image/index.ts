@@ -10,6 +10,7 @@ import { z } from 'zod';
 
 import { chargeAfterGenerate } from '@/business/server/image-generation/chargeAfterGenerate';
 import { chargeBeforeGenerate } from '@/business/server/image-generation/chargeBeforeGenerate';
+import { resolveBusinessImageModel } from '@/business/server/image-generation/resolveImageModel';
 import { checkFileStorageUsage } from '@/business/server/trpc-middlewares/lambda';
 import { withScopedPermission } from '@/business/server/trpc-middlewares/rbacPermission';
 import { wsCompatProcedure } from '@/business/server/trpc-middlewares/workspaceAuth';
@@ -46,6 +47,8 @@ import {
   findImageTaskViolation,
   findUnsupportedImageParams,
   findUnsupportedLookupPricingParam,
+  NON_STRIPPABLE_DYNAMIC_IMAGE_PARAMS,
+  normalizeDynamicImageReferenceParams,
   validateNoUrlsInConfig,
 } from './utils';
 
@@ -133,18 +136,47 @@ export const imageRouter = router({
         wsId,
       );
 
-      // Callers such as `lh gen image` may omit the model/provider; fill them in from the user's
-      // enabled image models with the image page's default rule instead of a client-side guess.
+      // Callers such as `lh gen image` or the chat image tool may omit the model/provider or pass
+      // a business-managed virtual model id; give the business slot first refusal, then fall back
+      // to the image page's default rule when model or provider is still unspecified.
       let model = input.model;
       let provider = input.provider;
-      if (!model || !provider) {
-        const runtimeState = await getUserScopedAiProviderRuntimeState(userId, () =>
-          aiInfraRepos.getAiProviderRuntimeState(),
-        );
-        const selection = resolveImageModelSelection(
-          buildEnabledImageProviderModels(runtimeState),
-          { model, provider },
-        );
+      let routedRequestedModelId: string | undefined;
+      let isDynamicallyRouted = false;
+      let enabledProviderModelsPromise:
+        Promise<ReturnType<typeof buildEnabledImageProviderModels>> | undefined;
+      const getEnabledProviderModels = () => {
+        if (!enabledProviderModelsPromise) {
+          enabledProviderModelsPromise = getUserScopedAiProviderRuntimeState(userId, () =>
+            aiInfraRepos.getAiProviderRuntimeState(),
+          ).then(buildEnabledImageProviderModels);
+        }
+        return enabledProviderModelsPromise;
+      };
+      const hasReferenceImage =
+        (typeof params.imageUrl === 'string' && params.imageUrl.trim().length > 0) ||
+        (Array.isArray(params.imageUrls) &&
+          params.imageUrls.some((url) => typeof url === 'string' && url.trim().length > 0));
+
+      const businessSelection = await resolveBusinessImageModel({
+        getEnabledProviderModels,
+        hasReferenceImage,
+        model,
+        prompt: params.prompt,
+        provider,
+        userId,
+        workspaceId: wsId,
+      });
+
+      if (businessSelection) {
+        model = businessSelection.model;
+        provider = businessSelection.provider;
+        routedRequestedModelId = businessSelection.requestedModelId;
+        isDynamicallyRouted = true;
+        log('Resolved business image model selection: %s/%s', provider, model);
+      } else if (!model || !provider) {
+        const enabledProviderModels = await getEnabledProviderModels();
+        const selection = resolveImageModelSelection(enabledProviderModels, { model, provider });
         if (!selection) {
           const requested = [provider, model].filter(Boolean).join('/');
           throw new TRPCError({
@@ -186,12 +218,53 @@ export const imageRouter = router({
       const parametersSchema =
         modelCard && 'parameters' in modelCard ? modelCard.parameters : undefined;
       if (parametersSchema) {
+        if (isDynamicallyRouted) {
+          params = normalizeDynamicImageReferenceParams(params, parametersSchema);
+
+          const imageUrlsSchema =
+            'imageUrls' in parametersSchema
+              ? (parametersSchema.imageUrls as { maxCount?: number } | undefined)
+              : undefined;
+          const maxReferenceImages = imageUrlsSchema?.maxCount;
+          if (
+            typeof maxReferenceImages === 'number' &&
+            Array.isArray(params.imageUrls) &&
+            params.imageUrls.length > maxReferenceImages
+          ) {
+            throw new TRPCError({
+              code: 'BAD_REQUEST',
+              message: `Too many reference images for ${model}: received ${params.imageUrls.length}, maximum supported is ${maxReferenceImages}.`,
+            });
+          }
+        }
+
         const unsupportedParams = findUnsupportedImageParams(params, parametersSchema);
         if (unsupportedParams.length > 0) {
-          throw new TRPCError({
-            code: 'BAD_REQUEST',
-            message: `Unsupported parameters for ${model}: ${unsupportedParams.join(', ')}. Supported: ${Object.keys(parametersSchema).join(', ')}`,
-          });
+          if (isDynamicallyRouted) {
+            // Dynamically routed callers cannot predict optional formatting/sizing keys ahead of
+            // time, so strip only non-semantic optional parameters; reference images and task
+            // directives (`imageUrl`, `imageUrls`, `imageTask`, `layerCount`) must fail loudly
+            // rather than silently producing an unrelated image.
+            const blockingUnsupported = unsupportedParams.filter((key) =>
+              NON_STRIPPABLE_DYNAMIC_IMAGE_PARAMS.has(key),
+            );
+            if (blockingUnsupported.length > 0) {
+              throw new TRPCError({
+                code: 'BAD_REQUEST',
+                message: `Unsupported parameters for ${model}: ${blockingUnsupported.join(', ')}. Supported: ${Object.keys(parametersSchema).join(', ')}`,
+              });
+            }
+
+            const unsupportedSet = new Set(unsupportedParams);
+            params = Object.fromEntries(
+              Object.entries(params).filter(([key]) => !unsupportedSet.has(key)),
+            ) as typeof params;
+          } else {
+            throw new TRPCError({
+              code: 'BAD_REQUEST',
+              message: `Unsupported parameters for ${model}: ${unsupportedParams.join(', ')}. Supported: ${Object.keys(parametersSchema).join(', ')}`,
+            });
+          }
         }
 
         const imageTaskViolation = findImageTaskViolation(params, imageNum, parametersSchema);
@@ -249,36 +322,24 @@ export const imageRouter = router({
         }
       }
 
-      // For xAI image editing, convert stored file keys to full URLs for runtime/provider access.
-      // Keep configForDatabase as storage keys only; only generationParams gets full URLs.
+      // Async tasks cannot reach localhost, and xAI needs direct storage URLs for edits.
+      // Resolve only the runtime parameters, keeping storage keys in the database.
       let generationParams = params;
-      if (provider === 'xai') {
+      if (process.env.NODE_ENV === 'development' || provider === 'xai') {
         const updates: Record<string, unknown> = {};
+        const { imageUrl, imageUrls } = configForDatabase;
 
-        // Handle single imageUrl: files/... -> S3/R2 full URL
-        if (typeof configForDatabase.imageUrl === 'string' && configForDatabase.imageUrl) {
-          const fullUrl = await fileService.getFullFileUrl(configForDatabase.imageUrl);
-          if (fullUrl) {
-            log(
-              'XAI: converted runtime imageUrl to full URL: %s -> %s',
-              configForDatabase.imageUrl,
-              fullUrl,
-            );
-            updates.imageUrl = fullUrl;
-          }
+        if (typeof imageUrl === 'string' && imageUrl) {
+          const fullUrl = await fileService.getFullFileUrl(imageUrl);
+          if (fullUrl) updates.imageUrl = fullUrl;
         }
 
-        // Handle multiple imageUrls: files/... -> S3/R2 full URLs
-        if (Array.isArray(configForDatabase.imageUrls) && configForDatabase.imageUrls.length > 0) {
+        if (Array.isArray(imageUrls) && imageUrls.length > 0) {
           const fullUrls = await Promise.all(
-            (configForDatabase.imageUrls as string[]).map((key) => fileService.getFullFileUrl(key)),
+            imageUrls.map((key) => fileService.getFullFileUrl(key)),
           );
-          const validFullUrls = fullUrls.filter(Boolean);
-
-          if (validFullUrls.length > 0) {
-            log('XAI: converted runtime imageUrls to full URLs: %O', validFullUrls);
-            updates.imageUrls = validFullUrls;
-          }
+          const validUrls = fullUrls.filter(Boolean);
+          if (validUrls.length > 0) updates.imageUrls = validUrls;
         }
 
         if (Object.keys(updates).length > 0) {
@@ -326,6 +387,7 @@ export const imageRouter = router({
         imageNum,
         model,
         provider,
+        ...(routedRequestedModelId ? { requestedModelId: routedRequestedModelId } : {}),
         spendOrigin: ctx.spendOrigin,
         userId,
         workspaceId: wsId,
@@ -401,6 +463,7 @@ export const imageRouter = router({
               // unpriced models) still charge at completion.
               const taskMetadata = {
                 ...(prechargeItem === undefined ? {} : { precharge: prechargeItem }),
+                ...(routedRequestedModelId ? { requestedModelId: routedRequestedModelId } : {}),
                 ...(ctx.spendOrigin ? { spendOrigin: ctx.spendOrigin } : {}),
               };
               const [createdAsyncTask] = await tx

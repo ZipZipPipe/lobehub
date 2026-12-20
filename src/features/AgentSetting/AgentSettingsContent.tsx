@@ -10,7 +10,6 @@ import { labPreferSelectors } from '@/store/user/selectors';
 import AgentConnectors from './AgentConnectors';
 import AgentGraphRuntime from './AgentGraphRuntime';
 import AgentOpening from './AgentOpening';
-import AgentTTS from './AgentTTS';
 
 export interface AgentSettingsContentProps {
   loadingSkeleton: ReactNode;
@@ -26,7 +25,6 @@ const AgentSettingsContent = memo<AgentSettingsContentProps>(({ tab, loadingSkel
   return (
     <>
       {tab === ChatSettingsTabs.Opening && <AgentOpening />}
-      {tab === ChatSettingsTabs.TTS && <AgentTTS />}
       {enableAgentGraphConfigLab && tab === ChatSettingsTabs.Graph && <AgentGraphRuntime />}
       {tab === ChatSettingsTabs.Connector && <AgentConnectors />}
     </>

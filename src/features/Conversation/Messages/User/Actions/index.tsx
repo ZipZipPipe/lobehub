@@ -18,7 +18,7 @@ import {
 import MessageBranch from '../../components/MessageBranch';
 import { shouldShowUserActions } from './visibility';
 
-const DEFAULT_BAR: MessageActionSlot[] = ['regenerate', 'edit', 'copy', 'tts'];
+const DEFAULT_BAR: MessageActionSlot[] = ['regenerate', 'edit', 'copy'];
 const DEFAULT_MENU: MessageActionSlot[] = [
   'edit',
   'copy',
@@ -26,7 +26,6 @@ const DEFAULT_MENU: MessageActionSlot[] = [
   'comments',
   'branching',
   'divider',
-  'tts',
   'translate',
   'divider',
   'select',

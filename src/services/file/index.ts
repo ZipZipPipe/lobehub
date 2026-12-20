@@ -11,8 +11,10 @@ import {
   type UploadFileParams,
 } from '@/types/files';
 
-interface CreateFileParams extends Omit<UploadFileParams, 'url'> {
+interface CreateFileParams extends Omit<UploadFileParams, 'hash' | 'url'> {
   conversationAgentId?: string;
+  /** Content hash of the uploaded bytes; `file.createFile` refuses an upload without one. */
+  hash: string;
   knowledgeBaseId?: string;
   parentId?: string;
   url: string;
@@ -23,10 +25,13 @@ export class FileService {
   rehostImage = async (url: string) => lambdaClient.file.rehostImage.mutate({ url });
 
   createFile = async (
-    params: UploadFileParams & {
+    params: Omit<UploadFileParams, 'hash' | 'url'> & {
       /** Agent whose conversation this upload is attached to; the server resolves its visibility. */
       conversationAgentId?: string;
+      /** Content hash of the uploaded bytes; `file.createFile` refuses an upload without one. */
+      hash: string;
       parentId?: string;
+      url: string;
       /**
        * Workspace visibility for the new file. `undefined` lets the server
        * apply its default (top-level workspace uploads default to `'private'`,
@@ -41,7 +46,7 @@ export class FileService {
     return scopedLambdaClient(workspaceId).file.createFile.mutate({
       ...params,
       knowledgeBaseId,
-    } as CreateFileParams);
+    } satisfies CreateFileParams);
   };
 
   getFile = async (id: string): Promise<FileItem> => {
@@ -80,6 +85,12 @@ export class FileService {
   removeFiles = async (ids: string[]): Promise<void> => {
     await lambdaClient.file.removeFiles.mutate({ ids });
   };
+
+  /** The caller's unlinked files: uploads whose owner is gone but that still count toward storage. */
+  listOrphanedFiles = async () => lambdaClient.file.listOrphanedFiles.query();
+
+  removeOrphanedFiles = async (ids: string[]) =>
+    lambdaClient.file.removeOrphanedFiles.mutate({ ids });
 
   // V2.0 Migrate from getFiles to getKnowledgeItems
   getKnowledgeItems = async (params: QueryFileListParams) => {

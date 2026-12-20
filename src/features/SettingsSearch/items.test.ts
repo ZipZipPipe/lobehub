@@ -15,7 +15,6 @@ const webContext: SettingsSearchContext = {
   enableBusinessFeatures: true,
   enableChannels: false,
   enableComposio: true,
-  enableSTT: true,
   hasEmail: true,
   hideDocs: false,
   isDesktop: false,
@@ -102,10 +101,10 @@ describe('settings search index', () => {
     expect(SETTINGS_SEARCH_ITEMS.some((item) => item.anchor === 'notification-inbox')).toBe(true);
   });
 
-  it('indexes the restored TTS setting when it is enabled', () => {
-    const item = SETTINGS_SEARCH_ITEMS.find((entry) => entry.anchor === 'service-model-tts')!;
-    expect(item.visible?.(webContext)).toBe(true);
-    expect(item.visible?.({ ...webContext, enableSTT: false })).toBe(false);
+  it('does not offer the retired TTS setting in search', () => {
+    expect(SETTINGS_SEARCH_ITEMS.some((item) => item.anchor === 'service-model-tts')).toBe(false);
+    expect(TAB_SEARCH_EN_KEYWORDS[SettingsTabs.ServiceModel]).not.toContain('tts');
+    expect(TAB_SEARCH_EN_KEYWORDS[SettingsTabs.ServiceModel]).not.toContain('tts settings');
   });
 
   it('keeps an English floor for labs and oauth apps tabs', () => {

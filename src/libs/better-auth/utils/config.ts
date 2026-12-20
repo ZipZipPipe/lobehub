@@ -83,7 +83,7 @@ export const getPasskeyOrigins = () => {
 };
 
 /**
- * Build trusted origins with Vercel-aware defaults and optional additions.
+ * Build trusted origins with defaults and optional additions.
  * AUTH_TRUSTED_ORIGINS keeps its replacement semantics, while
  * AUTH_ADDITIONAL_TRUSTED_ORIGINS is merged into either the override or the defaults.
  */
@@ -97,8 +97,6 @@ export const getTrustedOrigins = (enabledSSOProviders: string[]) => {
 
   const defaults = [
     normalizeOrigin(appEnv.APP_URL),
-    normalizeOrigin(process.env.VERCEL_URL),
-    normalizeOrigin(process.env.VERCEL_BRANCH_URL),
     MOBILE_APP_SCHEME,
     // Add expo URL in development
     ...(isDev ? [EXPO_DEV_SCHEME] : []),
@@ -138,26 +136,6 @@ export const createSecondaryStorage = (): BetterAuthOptions['secondaryStorage'] 
     delete: async (key: string) => {
       const redisClient = await getRedisClient();
       await redisClient.del(buildKey(key));
-    },
-    increment: async (key: string, ttl: number) => {
-      const redisClient = await getRedisClient();
-      // Older Better Auth versions stored JSON rate-limit snapshots at these keys.
-      // Convert them without extending their window, and keep INCR + EXPIRE atomic.
-      return redisClient.eval<number>(
-        `local value = redis.call('GET', KEYS[1])
-if value and not tonumber(value) then
-  local legacy = cjson.decode(value)
-  redis.call('SET', KEYS[1], legacy.count, 'KEEPTTL')
-end
-local count = redis.call('INCR', KEYS[1])
-if count == 1 or redis.call('TTL', KEYS[1]) < 0 then
-  redis.call('EXPIRE', KEYS[1], ARGV[1])
-end
-return count`,
-        1,
-        buildKey(key),
-        ttl,
-      );
     },
     get: async (key: string) => {
       const redisClient = await getRedisClient();

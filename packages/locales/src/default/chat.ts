@@ -4091,8 +4091,6 @@ export default {
   'topicComment.title': 'Comments',
   'topicComment.updateFailed': 'Failed to update comment',
   'translate.action': 'Translate',
-  'tts.action': 'Text-to-Speech',
-  'tts.clear': 'Clear Speech',
   'translate.clear': 'Clear translation',
   'turnProcess.done_one': 'Ran {{count}} step',
   'turnProcess.done_other': 'Ran {{count}} steps',

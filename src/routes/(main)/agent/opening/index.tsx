@@ -4,7 +4,6 @@ import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router';
 
 import AgentOpening from '@/features/AgentSetting/AgentOpening';
-import AgentTTS from '@/features/AgentSetting/AgentTTS';
 import AgentSettingsPage from '@/features/AgentSettingsPage';
 import ResourceConfigAccessGate from '@/features/ResourcePermission/ResourceConfigAccessGate';
 
@@ -20,7 +19,6 @@ const AgentOpeningPage = () => {
     >
       <AgentSettingsPage title={t('agentTab.opening')}>
         <AgentOpening />
-        <AgentTTS />
       </AgentSettingsPage>
     </ResourceConfigAccessGate>
   );
