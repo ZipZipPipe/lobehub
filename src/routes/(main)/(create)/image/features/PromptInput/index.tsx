@@ -313,6 +313,7 @@ const PromptInput = ({ showTitle = false }: PromptInputProps) => {
       {showTitle && <PromptTitle />}
       <GenerationModelNotice notice={modelNotice} ns={'image'} />
       <GenerationPromptInput
+        resizePrompt
         // Splitting into layers works on an existing image, so wait for a reference
         disableGenerate={!isInit || isModelUnavailable || (isLayerTask && !hasRefImages)}
         disabled={!canCreate}

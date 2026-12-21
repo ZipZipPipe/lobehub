@@ -7,6 +7,8 @@ import { memo } from 'react';
 
 import { useDensityTokens } from '@/styles/density';
 
+import { usePromptResize } from './usePromptResize';
+
 interface GenerationPromptInputProps {
   /** Extra inputs rendered under the prompt, inside the input box */
   bottomContent?: ReactNode;
@@ -31,6 +33,8 @@ interface GenerationPromptInputProps {
   onGenerate: () => Promise<void> | void;
   onValueChange: (value: string) => void;
   placeholder: string;
+  /** Let the prompt occupy the resized body when it has no other rows of controls. */
+  resizePrompt?: boolean;
   rightActions?: ReactNode;
   value?: string;
 }
@@ -51,8 +55,8 @@ const GenerationPromptInput = memo<GenerationPromptInputProps>(
     header,
     inlineContent,
     leftActions,
+    resizePrompt = false,
     rightActions,
-    isDarkMode,
     isCreating,
     value,
     onValueChange,
@@ -67,6 +71,12 @@ const GenerationPromptInput = memo<GenerationPromptInputProps>(
   }) => {
     // Enter ignores a whitespace-only prompt; the button keeps its original non-empty check
     const { controlHeight: sendButtonSize, spaceSm: bodyPadding } = useDensityTokens();
+    const { bodyHeight, onSizeDragging, textAreaProps } = usePromptResize({
+      bodyPadding,
+      enabled: resizePrompt,
+      maxRows,
+      minRows,
+    });
     const hasInput = canSubmit ?? !!value?.trim();
     const canClickGenerate = canSubmit ?? !!value;
 
@@ -81,7 +91,7 @@ const GenerationPromptInput = memo<GenerationPromptInputProps>(
 
     const textarea = (
       <TextArea
-        autoSize={{ maxRows, minRows }}
+        {...textAreaProps}
         className={styles.textarea}
         disabled={disabled}
         placeholder={placeholder}
@@ -100,6 +110,7 @@ const GenerationPromptInput = memo<GenerationPromptInputProps>(
       <ChatInput
         className={className}
         header={header}
+        height={bodyHeight}
         styles={{ body: { padding: bodyPadding } }}
         footer={
           centerActions ? (
@@ -159,6 +170,7 @@ const GenerationPromptInput = memo<GenerationPromptInputProps>(
             />
           )
         }
+        onSizeDragging={onSizeDragging}
       >
         {inlineContent ? (
           <Flexbox horizontal align={'start'} gap={8}>
