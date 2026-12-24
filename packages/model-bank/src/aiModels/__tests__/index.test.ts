@@ -87,7 +87,7 @@ describe('xAI models', () => {
           }),
           imageUrls: expect.objectContaining({ maxCount: 5 }),
           quality: expect.objectContaining({ default: 'low', enum: ['low', 'medium'] }),
-          resolution: expect.objectContaining({ default: '1k', enum: ['1k', '2k'] }),
+          resolution: expect.objectContaining({ default: '1k', enum: ['1k', '1.5k', '2k'] }),
         }),
         providerId: ModelProvider.XAI,
         type: 'image',

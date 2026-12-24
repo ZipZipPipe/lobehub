@@ -4,6 +4,7 @@ import {
   ChatErrorType,
   DEVICE_LOGIN_RUN_ACCOUNT_ID,
   getWorkingDirSessionPath,
+  isWorkingDirectorySelectionFixed,
 } from '@lobechat/types';
 import debug from 'debug';
 
@@ -338,10 +339,13 @@ export const dispatchToCliDevice = async (
   const dispatchWorkspaceId = cliDeviceWorkspaceId;
   // Resolve via the shared precedence helper so dispatch, workspace-init,
   // and the new-topic backfill below all agree on the cwd.
+  // A member cannot move a run out of a directory the author fixed.
+  const fixedToAgentDirectory = isWorkingDirectorySelectionFixed(agentConfig.agencyConfig);
   const deviceCwdConfig = resolveDeviceWorkingDirectoryConfig({
     deviceDefaultCwd: boundDevice?.defaultCwd,
     deviceId: dispatchDeviceId,
     devicePlatform: boundDevice?.platform,
+    fixedToAgentDirectory,
     initialWorkingDirectory: appContext?.initialTopicMetadata?.workingDirectory,
     initialWorkingDirectoryConfig: appContext?.initialTopicMetadata?.workingDirectoryConfig,
     // The run's repos, so a directory that IS one of them is skipped: this
@@ -379,7 +383,11 @@ export const dispatchToCliDevice = async (
       deps.bindTopicWorkingDirectory({
         config: deviceCwdConfig,
         currentDeviceId: topic?.metadata?.boundDeviceId,
-        currentWorkingDirectory: topic?.metadata?.workingDirectory,
+        // Under a fixed directory the topic is re-pinned to where it really
+        // ran, rather than keep a member's earlier pick it no longer uses.
+        currentWorkingDirectory: fixedToAgentDirectory
+          ? undefined
+          : topic?.metadata?.workingDirectory,
         deviceId: dispatchDeviceId,
         topicId,
       }),
@@ -463,7 +471,8 @@ export const dispatchToCliDevice = async (
   // request, so the device never has to store it. Resolved last, right before
   // the dispatch, so it is never fetched for a run that does not go out.
   // What the requester allowed the agent to use is only referenced: the device redeems the ticket
-  // with its own identity, so a device that is not a managed cloud computer gets nothing.
+  // with its own identity (a managed cloud computer) or its owner's login (a computer the requester
+  // connected themselves), so any other device gets nothing.
   let planPurchaseId: string | undefined;
   const [runCredential, credentialTicket] = authorizationError
     ? []

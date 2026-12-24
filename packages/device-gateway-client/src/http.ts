@@ -334,6 +334,7 @@ export class GatewayHttpClient {
   }
 
   async dispatchAgentRun(params: {
+    agentEnv?: Record<string, string>;
     agentId?: string;
     agentType: string;
     assistantMessageId: string;
@@ -348,7 +349,7 @@ export class GatewayHttpClient {
     clientKinds?: DeviceClient[];
     /** Codex Plan switch; see `AgentRunRequestMessage.collaborationMode`. */
     collaborationMode?: CodexCollaborationMode;
-    /** Redeemed by a managed device for the run's credentials; see the request message. */
+    /** Redeemed by the device for the run's credentials; see the request message. */
     credentialTicket?: string;
     cwd?: string;
     /** See `AgentRunRequestMessage.denyToolPermissions`. */

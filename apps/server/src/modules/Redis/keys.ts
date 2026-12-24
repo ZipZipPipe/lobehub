@@ -163,6 +163,12 @@ export const RedisKeys = {
      */
     nightlyTopics: (userId: string, localDate: string): string =>
       `nightly_topics:v1:${userId}:${localDate}`,
+    /**
+     * Skill Curator runs the nightly review started for one user on one UTC day.
+     * Full key: agent-signal:skill_curations:v1:{userId}:{utcDay}
+     */
+    skillCurations: (userId: string, utcDay: string): string =>
+      `skill_curations:v1:${userId}:${utcDay}`,
   },
   /** Bot deferred-replay scope — see {@link RedisKeyNamespace.BOT_DEFERRED}. */
   botDeferred: {
@@ -257,6 +263,7 @@ export const RedisKeys = {
   agentRun: {
     managedCredentialCommand: (digest: string): string => `managed_credential_command:v2:${digest}`,
     managedCredentialRun: (digest: string): string => `managed_credential_run:v1:${digest}`,
+    ownCredentialRun: (digest: string): string => `own_credential_run:v1:${digest}`,
     /**
      * One user's in-flight run leases (field = holder id, value = expiry in ms).
      * Full key: agentRun:run_slots:v1:{userId}
@@ -273,7 +280,9 @@ export const RedisKeys = {
     heteroCallerTools: (operationId: string): string => `hetero_caller_tools:v1:${operationId}`,
     heteroCallerToolsSettled: (operationId: string): string =>
       `hetero_caller_tools:v1:${operationId}:settled`,
-    runSlots: (userId: string): string => `run_slots:v1:${userId}`,
+    /** Runs in flight that count toward one cap: a user's personal runs, or a whole Workspace's. */
+    runSlots: (owner: string | { workspaceId: string }): string =>
+      `run_slots:v1:${typeof owner === 'string' ? owner : `workspace:${owner.workspaceId}`}`,
     /**
      * Whether one operation's `onComplete` delivery is settling or has settled
      * its Task run, so a redelivery is not applied a second time.

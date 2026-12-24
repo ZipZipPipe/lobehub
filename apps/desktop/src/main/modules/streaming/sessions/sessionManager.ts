@@ -15,6 +15,7 @@ import { fromStreamSignal, toStreamSignal } from './signalPayload';
 
 /** The personal Device Gateway connection, as far as streaming needs it. */
 export interface GatewayLink {
+  readonly connected: boolean;
   onStreamSignal: (listener: (message: StreamSignalDeliveryMessage) => void) => void;
   sendStreamSignal: (signal: Omit<StreamSignalMessage, 'type'>) => void;
 }
@@ -30,14 +31,18 @@ interface Session {
   /** Runs until the peer connection first connects. */
   connectTimer?: NodeJS.Timeout;
   disconnectTimer?: NodeJS.Timeout;
+  hasRelay?: boolean;
   host: HostHandle;
   id: string;
   localNetworkBlocked?: boolean;
   localNetworkTimer?: NodeJS.Timeout;
+  pendingOpen?: boolean;
   /** The other device's id, as stamped by the gateway. */
   peer: string;
   /** Signals that arrived before the host was started. */
   pending: SignalMessage[];
+  /** Viewer role: connect through TURN only. */
+  relayOnly?: boolean;
   /** The gateway gave this session no relay, so a network that needs one cannot connect. */
   relayUnavailable?: boolean;
   role: 'publisher' | 'viewer';
@@ -77,7 +82,7 @@ const DISCONNECT_GRACE_MS = 10_000;
  * How long a session may take to connect at all. The peer can stay silent for good: a gateway
  * without the streaming relay drops the open, and so does a desktop too old to publish.
  */
-const CONNECT_TIMEOUT_MS = 30_000;
+export const CONNECT_TIMEOUT_MS = 30_000;
 
 // A session macOS keeps off the local network may still connect through a reflexive or relayed
 // candidate; past this it ends with what to allow instead of waiting out the connect timeout.
@@ -103,12 +108,31 @@ export class StreamingSessionManager {
   }
 
   /** Starts viewing `targetDeviceId`; the caller wires the viewer window to the returned host. */
-  openViewer(targetDeviceId: string): { host: HostHandle; sessionId: string } {
+  openViewer(
+    targetDeviceId: string,
+    options: { relayOnly?: boolean } = {},
+  ): { host: HostHandle; sessionId: string } {
     if (!this.gateway) throw new Error('Device Gateway is not connected');
     const session = this.create(randomUUID(), 'viewer', targetDeviceId);
-    this.gateway.sendStreamSignal({ kind: 'open', sessionId: session.id, targetDeviceId });
-    this.log(session, 'opened');
+    session.relayOnly = options.relayOnly;
+    session.pendingOpen = true;
+    this.gatewayConnected();
+    this.log(session, options.relayOnly ? 'opened, relay only' : 'opened');
     return { host: session.host, sessionId: session.id };
+  }
+
+  /** Flush only unsent opens. Replaying an active open would replace the publisher. */
+  gatewayConnected() {
+    if (!this.gateway?.connected) return;
+    for (const session of this.sessions.values()) {
+      if (!session.pendingOpen) continue;
+      session.pendingOpen = false;
+      this.gateway.sendStreamSignal({
+        kind: 'open',
+        sessionId: session.id,
+        targetDeviceId: session.peer,
+      });
+    }
   }
 
   /** Ends one session from this side, telling the peer. */
@@ -142,8 +166,12 @@ export class StreamingSessionManager {
   }
 
   private start(session: Session, iceServers: StreamIceServer[]) {
+    session.hasRelay =
+      !session.relayUnavailable &&
+      iceServers.some(({ urls }) => [urls].flat().some((url) => /^turns?:/i.test(url)));
     session.host.send({
       iceServers,
+      relayOnly: session.relayOnly,
       role: session.role,
       type: 'start',
       unattendedCredential:
@@ -237,6 +265,9 @@ export class StreamingSessionManager {
       }
       case 'local-network-blocked': {
         if (!session.connectTimer || session.localNetworkBlocked) return;
+        // One unreachable interface (including a VPN route) does not rule out TURN.
+        // Let ICE finish checking the relay within the normal connect deadline.
+        if (session.hasRelay) return;
         session.localNetworkBlocked = true;
         this.log(session, 'macOS refused local network traffic');
         session.localNetworkTimer = setTimeout(
@@ -337,7 +368,7 @@ export class StreamingSessionManager {
     clearTimeout(session.connectTimer);
     clearTimeout(session.disconnectTimer);
     clearTimeout(session.localNetworkTimer);
-    if (notifyPeer)
+    if (notifyPeer && !session.pendingOpen)
       this.gateway?.sendStreamSignal({
         kind: 'close',
         sessionId: session.id,

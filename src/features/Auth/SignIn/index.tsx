@@ -1,6 +1,7 @@
 'use client';
 
 import DevSeedSignIn from './DevSeedSignIn';
+import { PasskeyUpgradeStep } from './PasskeyUpgradeStep';
 import { SignInEmailSentStep } from './SignInEmailSentStep';
 import { SignInEmailStep } from './SignInEmailStep';
 import { SignInPasswordStep } from './SignInPasswordStep';
@@ -24,6 +25,7 @@ const SignIn = () => {
     lastAuthProvider,
     loading,
     oAuthSSOProviders,
+    passkeySignIn,
     sendError,
     sending,
     sessionExpired,
@@ -44,6 +46,17 @@ const SignIn = () => {
         type={sentInfo.type}
         onBack={handleBackFromSent}
         onResend={handleResendEmail}
+      />
+    );
+
+  if (step === 'passkeyUpgrade')
+    return (
+      <PasskeyUpgradeStep
+        creating={passkeySignIn.creatingPasskey}
+        error={passkeySignIn.createPasskeyError}
+        replacesOld={passkeySignIn.replacesLegacyPasskey}
+        onCreate={passkeySignIn.handleCreatePasskey}
+        onSkip={passkeySignIn.handleSkipCreatePasskey}
       />
     );
 
@@ -72,13 +85,18 @@ const SignIn = () => {
         lastAuthProvider={lastAuthProvider}
         loading={loading}
         oAuthSSOProviders={oAuthSSOProviders}
+        passkeyError={passkeySignIn.passkeyError}
+        passkeyLoading={passkeySignIn.passkeyLoading}
         sendError={sendError}
         serverConfigInit={serverConfigInit}
         sessionExpired={sessionExpired}
         setAgreementChecked={setAgreementChecked}
+        showLegacyPasskey={passkeySignIn.showLegacyPasskey}
+        showPasskey={passkeySignIn.showPasskey}
         socialErrorProvider={socialErrorProvider}
         socialLoading={socialLoading}
         onGoToSignup={handleGoToSignup}
+        onPasskeySignIn={passkeySignIn.handlePasskeySignIn}
         onResetEmail={handleBackToEmail}
         onSetPassword={handleForgotPassword}
         onSocialSignIn={handleSocialSignIn}

@@ -374,6 +374,12 @@ export interface ExecSessionOpenMessage {
 
 /** Server → Client: request the desktop to spawn `lh hetero exec`. */
 export interface AgentRunRequestMessage {
+  /**
+   * Sanitized agent-configured env vars (e.g. `CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
+   * user-defined vars). Spread below run/account credentials and `LOBEHUB_*`.
+   * Omitted by older servers; ignored by older clients.
+   */
+  agentEnv?: Record<string, string>;
   agentId?: string;
   agentType: string;
   /**
@@ -425,7 +431,8 @@ export interface AgentRunRequestMessage {
   collaborationMode?: CodexCollaborationMode;
   /**
    * One-use reference to the credentials the run's requester allowed. A managed device redeems it
-   * with its own identity; any other device and an older client ignore it.
+   * with its own identity, a computer the requester connected with that person's login; any other
+   * device and an older client get nothing for it.
    */
   credentialTicket?: string;
   cwd?: string;

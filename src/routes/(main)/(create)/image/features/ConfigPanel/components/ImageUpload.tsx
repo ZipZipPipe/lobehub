@@ -491,6 +491,7 @@ const ImageUpload: FC<ImageUploadProps> = memo(
         // Start upload
         const result = await uploadWithProgress({
           file,
+          ref: { type: 'generation' },
           onStatusUpdate: (updateData) => {
             if (updateData.type === 'updateFile') {
               setUploadState((prev) => {
@@ -579,6 +580,7 @@ const ImageUpload: FC<ImageUploadProps> = memo(
         // Start upload using the same logic as handleFileChange
         const result = await uploadWithProgress({
           file,
+          ref: { type: 'generation' },
           onStatusUpdate: (updateData) => {
             if (updateData.type === 'updateFile') {
               setUploadState((prev) => {

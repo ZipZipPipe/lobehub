@@ -28,6 +28,7 @@ import { UnattendedViewers } from '../consent/unattendedViewers';
 import { ViewerCredentials } from '../consent/viewerCredentials';
 import { forkStreamHost } from '../host/hostProcess';
 import { createLocalNetworkNotice } from './localNetworkRecovery';
+import { LocalSessions } from './localSessions';
 import { PortalViewers } from './portalViewers';
 import { StreamingSessionManager } from './sessionManager';
 import { createViewerKeyboard, type ViewerKeyboard } from './viewerKeyboard';
@@ -244,10 +245,15 @@ export class StreamingRuntime {
       suspendShortcuts: () => app.shortcutManager.suspend(),
     });
 
+    const localSessions = new LocalSessions({ createHost: forkStreamHost });
     this.portalViewers = new PortalViewers({
-      closeSession: (sessionId) => this.sessions.close(sessionId, 'viewer_closed'),
+      closeSession: (sessionId) => {
+        this.sessions.close(sessionId, 'viewer_closed');
+        localSessions.close(sessionId, 'viewer_closed');
+      },
       createChannel: () => new MessageChannelMain(),
-      openSession: (deviceId) => this.sessions.openViewer(deviceId),
+      openSession: (deviceId, relayOnly) =>
+        deviceId ? this.sessions.openViewer(deviceId, { relayOnly }) : localSessions.open(),
     });
   }
 
@@ -255,19 +261,26 @@ export class StreamingRuntime {
   serve(client: GatewayClient) {
     client.setCapabilities(streamingCapabilities());
     this.sessions.attachGateway({
+      get connected() {
+        return client.connectionStatus === 'connected';
+      },
       onStreamSignal: (listener) => client.on('stream_signal', listener),
       sendStreamSignal: (signal) => client.sendStreamSignal(signal),
     });
     // `disconnected` is final (sign-out, manual disconnect); a network drop reports `reconnecting`
     // and leaves the peer-to-peer sessions running.
     client.on('status_changed', (status) => {
+      if (status === 'connected') this.sessions.gatewayConnected();
       if (status === 'disconnected') this.sessions.stopAll('signed_out');
     });
   }
 
-  /** Streams `deviceId` into `page` (the Portal of an app window), ending its previous session. */
-  openPortalViewer(page: WebContents, deviceId: string) {
-    return this.portalViewers.open(page, deviceId);
+  /**
+   * Streams `deviceId`, or this Mac when absent, into `page` (the Portal of an app window), ending
+   * its previous session.
+   */
+  openPortalViewer(page: WebContents, deviceId?: string, relayOnly?: boolean) {
+    return this.portalViewers.open(page, deviceId, relayOnly);
   }
 
   closePortalViewer(page: WebContents, sessionId: string) {
@@ -275,9 +288,16 @@ export class StreamingRuntime {
   }
 
   /** Opens a viewer window streaming `deviceId`; `udid` picks its Simulator when listed. */
-  async openViewer(options: { deviceId: string; deviceName?: string; udid?: string }) {
+  async openViewer(options: {
+    deviceId: string;
+    deviceName?: string;
+    relayOnly?: boolean;
+    udid?: string;
+  }) {
     // The host is started once the gateway returns ICE servers, after it holds the window's port.
-    const { host, sessionId } = this.sessions.openViewer(options.deviceId);
+    const { host, sessionId } = this.sessions.openViewer(options.deviceId, {
+      relayOnly: options.relayOnly,
+    });
     openViewerWindow({
       browsers: this.app.browserManager,
       deviceId: options.deviceId,
