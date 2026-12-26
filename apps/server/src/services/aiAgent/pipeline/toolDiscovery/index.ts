@@ -47,6 +47,11 @@ import {
 import debug from 'debug';
 
 import { loadModels } from '@/business/client/model-bank/loadModels';
+import {
+  filterPluginsByShareGate,
+  getShareGrantActivatedPluginIds,
+  getShareGrantedExtensionIds,
+} from '@/business/server/agent-share/gate';
 import { type ExecutionPlan, executionPlanToManifestExecutionEnv } from '@/helpers/executionTarget';
 import { buildConnectorManifests } from '@/libs/mcp/buildConnectorManifests';
 import { getServerFeatureFlagsStateFromRuntimeConfig } from '@/server/featureFlags';
@@ -69,11 +74,6 @@ import {
   getMediaAvailabilityFromFileTypes,
   getMediaAvailabilityFromMessages,
 } from '../../helpers/mediaAvailability';
-import {
-  filterPluginsByShareGate,
-  getShareGrantActivatedPluginIds,
-  getShareGrantedExtensionIds,
-} from '../../shareGate';
 import type { ExecRunContext } from '../../types';
 import {
   buildOwnershipNote,
@@ -584,7 +584,7 @@ export const discoverTools = async (
       ...(rawExternalFileTypes ?? []),
       ...(await toolReads.attachedFileTypes),
     ]);
-    const historyMedia = getMediaAvailabilityFromMessages(await loadHistoryMessages());
+    const historyMedia = getMediaAvailabilityFromMessages(await readHistoryMessages());
     const hasAudios = inputMedia.hasAudios || historyMedia.hasAudios;
     const hasImages = inputMedia.hasImages || historyMedia.hasImages;
     const hasVideos = inputMedia.hasVideos || historyMedia.hasVideos;
