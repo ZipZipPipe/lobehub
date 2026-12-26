@@ -734,6 +734,9 @@ class LobeAgentExecutionRuntime {
       ],
       max_tokens: VISUAL_ANALYSIS_MAX_TOKENS,
       model,
+      // Helium's default thinking can consume the entire tool budget before any text is emitted.
+      ...(provider === 'google' &&
+        model === 'gemini-helium' && { reasoning_effort: 'minimal' as const }),
       stream: false,
     } satisfies ChatStreamPayload;
 

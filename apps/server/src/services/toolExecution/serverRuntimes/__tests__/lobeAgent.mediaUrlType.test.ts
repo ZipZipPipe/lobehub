@@ -50,6 +50,7 @@ describe('analyzeMedia with an extensionless url', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockToolsEnv.MULTIMODAL_UNDERSTANDING_MODEL = 'media-model';
+    mockToolsEnv.MULTIMODAL_UNDERSTANDING_PROVIDER = 'test-provider';
     mockChat.mockImplementation(async (_payload, options) => {
       options?.callback?.onText?.('media answer');
       return new Response('ok');
@@ -69,6 +70,30 @@ describe('analyzeMedia with an extensionless url', () => {
     expect(result.success).toBe(true);
     expect(mockChat.mock.calls[0][0].messages[0].content).toContainEqual(part);
   });
+
+  it.each([
+    ['google', 'gemini-helium', 'minimal'],
+    ['google', 'gemini-3.5-flash-lite', undefined],
+    ['test-provider', 'gemini-helium', undefined],
+  ] as const)(
+    'sets the audio reasoning level only for Google Helium (%s/%s)',
+    async (provider, model, effort) => {
+      mockToolsEnv.MULTIMODAL_UNDERSTANDING_PROVIDER = provider;
+      mockToolsEnv.MULTIMODAL_UNDERSTANDING_MODEL = model;
+
+      mockImageUrlToBase64.mockResolvedValue({ base64: 'SUQz', mimeType: 'audio/mpeg' });
+      const result = await lobeAgentRuntime.factory(context).analyzeMedia({
+        question: 'Transcribe this recording.',
+        urls: [FILE_URL],
+      });
+
+      expect(result.content).toBe('media answer');
+      const [payload] = mockChat.mock.calls[0];
+      expect(payload).toMatchObject({ max_tokens: 4096, model, stream: false });
+      if (effort) expect(payload.reasoning_effort).toBe(effort);
+      else expect(payload).not.toHaveProperty('reasoning_effort');
+    },
+  );
 
   it('names the missing ability when the model cannot take the real type', async () => {
     mockToolsEnv.MULTIMODAL_UNDERSTANDING_MODEL = 'image-model';
