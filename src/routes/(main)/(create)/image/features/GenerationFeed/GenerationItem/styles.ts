@@ -42,6 +42,12 @@ export const styles = createStaticStyles(({ css, cssVar }) => ({
     overflow: hidden;
     width: 100%;
 
+    /* The progress ring sits over a source-less image until the download completes.
+       Keep its space without painting the broken-image icon and full prompt. */
+    & img:not([src]) {
+      visibility: hidden;
+    }
+
     &:hover .generation-actions {
       opacity: 1;
     }
