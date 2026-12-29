@@ -50,6 +50,9 @@ describe('isOfficial model cards', () => {
     const official = officialCards.map((card) => `${card.providerId}/${card.id}/${card.type}`);
     expect(official).toEqual(
       expect.arrayContaining([
+        'google/gemini-transcribe-1/asr',
+        'openai/gpt-transcribe/asr',
+        'openai/gpt-realtime-2.1-mini/tts',
         'google/gemini-3.5-transcribe/asr',
         'google/gemini-3.8-flash-tts/tts',
         'google/gemini-3.8-flash-lite-tts/tts',

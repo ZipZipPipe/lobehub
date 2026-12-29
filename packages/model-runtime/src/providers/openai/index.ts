@@ -8,7 +8,7 @@ import {
   resolveOpenAIToolAnchoring,
   type ResponsesToolAnchoringOptions,
 } from '../../core/protocols/openaiResponses/toolAnchoring';
-import type { ChatStreamPayload } from '../../types';
+import type { ChatStreamPayload, TextToSpeechOptions, TextToSpeechPayload } from '../../types';
 import { processMultiProviderModelList } from '../../utils/modelParse';
 import { appendDecisionModels } from '../../utils/postProcessModelList';
 import {
@@ -215,4 +215,22 @@ export const params = {
   },
 } satisfies OpenAICompatibleFactoryOptions;
 
-export const LobeOpenAI = createOpenAICompatibleRuntime(params);
+const BaseOpenAI = createOpenAICompatibleRuntime(params);
+
+export class LobeOpenAI extends BaseOpenAI {
+  override async textToSpeech(payload: TextToSpeechPayload, options?: TextToSpeechOptions) {
+    if (payload.model !== 'gpt-realtime-2.1-mini') return super.textToSpeech(payload, options);
+
+    try {
+      const { createRealtimeSpeech } = await import('./realtimeSpeech');
+      return await createRealtimeSpeech(
+        this.client,
+        this.getMappedModelId(payload.model),
+        payload,
+        options,
+      );
+    } catch (error) {
+      throw this.handleError(error);
+    }
+  }
+}

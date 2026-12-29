@@ -52,6 +52,43 @@ export const openaiEmbeddingModels: AIEmbeddingModelCard[] = [
 export const openaiTTSModels: AITTSModelCard[] = [
   {
     description:
+      'Read a script aloud with OpenAI Realtime, with a choice of voice and speaking style.',
+    displayName: 'GPT Realtime 2.1 Mini',
+    id: 'gpt-realtime-2.1-mini',
+    isOfficial: true,
+    parameters: {
+      format: { default: 'mp3', enum: ['mp3', 'wav', 'pcm'] },
+      instructions: { default: '' },
+      voice: { default: 'marin' },
+    },
+    pricing: {
+      units: [
+        { name: 'textInput', rate: 0.6, strategy: 'fixed', unit: 'millionTokens' },
+        { name: 'textInput_cacheRead', rate: 0.06, strategy: 'fixed', unit: 'millionTokens' },
+        { name: 'audioInput', rate: 10, strategy: 'fixed', unit: 'millionTokens' },
+        { name: 'audioInput_cacheRead', rate: 0.3, strategy: 'fixed', unit: 'millionTokens' },
+        { name: 'textOutput', rate: 2.4, strategy: 'fixed', unit: 'millionTokens' },
+        { name: 'audioOutput', rate: 20, strategy: 'fixed', unit: 'millionTokens' },
+      ],
+    },
+    type: 'tts',
+    voices: openaiGpt4oTTSVoices.filter(({ id }) =>
+      [
+        'alloy',
+        'ash',
+        'ballad',
+        'cedar',
+        'coral',
+        'echo',
+        'marin',
+        'sage',
+        'shimmer',
+        'verse',
+      ].includes(id),
+    ),
+  },
+  {
+    description:
       'Legacy text-to-speech model optimized for real-time speed. OpenAI has deprecated it and shuts it down on 2027-01-06.',
     displayName: 'TTS-1',
     id: 'tts-1',
@@ -99,6 +136,14 @@ export const openaiTTSModels: AITTSModelCard[] = [
 
 // Speech recognition models
 export const openaiASRModels: AIASRModelCard[] = [
+  {
+    description: 'Transcribe recorded speech in its original language with GPT-Transcribe.',
+    displayName: 'GPT-Transcribe',
+    id: 'gpt-transcribe',
+    isOfficial: true,
+    pricing: { units: [{ name: 'audioInput', rate: 0.000075, strategy: 'fixed', unit: 'second' }] },
+    type: 'asr',
+  },
   {
     description:
       'A general speech recognition model supporting multilingual ASR, speech translation, and language identification.',
