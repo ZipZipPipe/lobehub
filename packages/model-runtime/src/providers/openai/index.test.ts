@@ -476,13 +476,9 @@ describe('LobeOpenAI', () => {
       type: 'object',
     };
 
-    it.each([
-      { expectedFields: { strict: false }, model: 'gpt-6.2-astra' },
-      { expectedFields: { strict: false }, model: 'gpt-6.2-sol' },
-      { expectedFields: {}, model: 'gpt-6-astra' },
-    ])(
-      'applies the expected modifyNodes workaround for $model',
-      async ({ expectedFields, model }) => {
+    it.each(['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6-astra'])(
+      'declares all tools with oneOf non-strict for %s',
+      async (model) => {
         const modifyNodes = { name: modifyNodesName, parameters: modifyNodesParameters };
         const otherTool = { ...modifyNodes, name: 'other_tool_with_one_of' };
 
@@ -498,8 +494,8 @@ describe('LobeOpenAI', () => {
 
         const [request] = (instance['client'].responses.create as Mock).mock.calls[0];
         expect(request.tools).toEqual([
-          { ...modifyNodes, ...expectedFields, type: 'function' },
-          { ...otherTool, type: 'function' },
+          { ...modifyNodes, strict: false, type: 'function' },
+          { ...otherTool, strict: false, type: 'function' },
           { type: 'web_search' },
         ]);
       },
@@ -529,9 +525,11 @@ describe('LobeOpenAI', () => {
     });
 
     it.each([
-      { model: 'gpt-6.2-astra', removeUniqueItems: true, strict: undefined },
-      { model: 'gpt-6.2-sol', removeUniqueItems: true, strict: undefined },
+      { model: 'gpt-6.2-astra', removeUniqueItems: false, strict: undefined },
+      { model: 'gpt-6.2-sol', removeUniqueItems: false, strict: undefined },
+      { model: 'gpt-6.2-astra', removeUniqueItems: true, strict: true },
       { model: 'gpt-6.2-sol', removeUniqueItems: true, strict: true },
+      { model: 'gpt-6-astra', removeUniqueItems: false, strict: true },
       { model: 'gpt-6.2-sol', removeUniqueItems: false, strict: false },
       { model: 'gpt-6-astra', removeUniqueItems: false, strict: undefined },
     ])(
@@ -579,9 +577,10 @@ describe('LobeOpenAI', () => {
           {
             ...credentialsTool,
             parameters: removeUniqueItems ? rewrittenParameters : credentialsTool.parameters,
+            strict: strict ?? false,
             type: 'function',
           },
-          { ...otherTool, type: 'function' },
+          { ...otherTool, strict: strict ?? false, type: 'function' },
         ]);
         expect(credentialsTool.parameters.properties.fieldNames.uniqueItems).toBe(true);
       },

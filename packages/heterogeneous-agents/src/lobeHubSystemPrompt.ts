@@ -29,7 +29,7 @@ export const remoteViewerFilePrompt =
 
 /**
  * Computer Use for an external agent is a CLI in its own shell (AUV), not a
- * tool LobeHub mounts. The `lobe-computer-use` builtin needs per-call approval,
+ * tool LobeHub mounts. The `builtin-computer-use` builtin needs per-call approval,
  * which the `lobehub_search` / `lobehub_exec` bridge cannot show, so it is not
  * offered there; and Claude Code's own instructions say computer use comes from
  * `mcp__computer-use__*` tools, so without this rule it concluded it had none
@@ -150,7 +150,9 @@ export const buildBrainExecPrompt = (target: HeteroBrainExecTarget): string => {
     '`lh device edit <path> --old <text> --new <text>` (or pipe `{"old":"...","new":"..."}` on stdin for multi-line edits; prints a unified diff),',
     '`lh device write <path>` (writes stdin or `--content`, creates parent dirs),',
     '`lh device cp remote:<path> <local>` / `lh device cp <local> remote:<path>` (binary/file transfer),',
-    'and `lh device exec -- <command>` (shell commands, git, grep/rg, builds, tests).',
+    "and `lh device exec -- <command>` (shell commands, git, grep/rg, builds, tests; for pipelines, redirects, or `&&` compound commands prefer `lh device exec -- sh -c '<command>'`, and add `--no-agent-files` when capturing clean output for parsing).",
+    "Minimize round-trips: read related files in one call (`lh device read a b c`) and combine multi-step build/test checks into a single `lh device exec -- sh -c '...'` invocation.",
+    "Note: `lh device read|edit|write|cp` operates within the remote device’s served roots (`$HOME` and system temp dir on up-to-date clients; `$HOME` only on older clients); for paths outside served roots, use `lh device exec -- sh -c '...'`.",
     'When the user references `<localFile path="..." />`, inspect or edit it on their device with `lh device read` / `lh device edit` instead of asking them to upload it.',
     'To share a generated file or screenshot in chat, upload it via `lh file upload <path> --json` (or `lh device exec -- lh file upload <path> --json` for a file on their device) and embed the returned `url`.',
   ].join(' ');
@@ -161,8 +163,8 @@ export const buildBrainExecPrompt = (target: HeteroBrainExecTarget): string => {
  * on the `lh hetero exec` input and on a desktop-local spawn; Claude Code
  * `--append-system-prompt-file`): the identity line, the file-upload rule, the
  * Computer Use rule, the persistent-terminal rule, the credential rule when the
- * run may ask for keys, then the agent's core instruction, so the author's own
- * words come last. The system prompt is never shown as words the user said.
+ * run may ask for keys, then the agent's core instruction and speaking
+ * style, so the author's own words come last. The system prompt is never shown as words the user said.
  *
  * Undefined for an agent that runs on its own system prompt alone.
  */
@@ -176,6 +178,8 @@ export const buildHeterogeneousSystemPrompt = (
     credentialRequests?: boolean;
     /** Brain-Hand proxy mode: replaces host-local shell rules with Hand MCP guidance. */
     handTools?: HeteroHandToolsMode;
+    /** How the agent talks, already rendered (`speakingStylePrompt`). */
+    speakingStyle?: string;
     systemRole?: string | null;
   } = {},
 ): string | undefined => {
@@ -198,7 +202,12 @@ export const buildHeterogeneousSystemPrompt = (
               persistentTerminalPrompt,
               ...(options.credentialRequests ? [credentialRequestPrompt] : []),
             ];
-  return [lobeHubIdentityPrompt, ...toolRules, options.systemRole?.trim()]
+  return [
+    lobeHubIdentityPrompt,
+    ...toolRules,
+    options.systemRole?.trim(),
+    options.speakingStyle?.trim(),
+  ]
     .filter(Boolean)
     .join('\n\n');
 };

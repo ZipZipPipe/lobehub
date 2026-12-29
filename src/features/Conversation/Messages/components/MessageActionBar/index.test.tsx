@@ -91,7 +91,6 @@ vi.mock('./useBuildActions', () => ({
     },
     edit: { key: 'edit', label: 'Edit' },
     regenerate: { key: 'regenerate', label: 'Regenerate' },
-    saveAsEvalCase: { key: 'saveAsEvalCase', label: 'Save as eval case' },
   }),
 }));
 
@@ -297,7 +296,6 @@ describe('MessageActionBar', () => {
       tailMock.current = { endsWithTool: false, failed: false, messageId: 'message-1', ...tail };
       render(
         <MessageActionBar
-          advanced={['saveAsEvalCase']}
           bar={['copy']}
           menu={HETERO_MENU}
           ctx={{
@@ -317,7 +315,6 @@ describe('MessageActionBar', () => {
       expect(advanced.children.map((item: { key: string }) => item.key)).toEqual([
         'copyMessageId',
         'copyOperationId',
-        'saveAsEvalCase',
       ]);
     });
 

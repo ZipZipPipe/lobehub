@@ -10,6 +10,8 @@
  * - `lobehub_after_tasks_*`: after-response work waiting for its response, running, and failed.
  * - `lobehub_agent_*`: agent loop steps (phase durations, I/O per phase, TTFT), queue deliveries and
  *   step-lock heartbeats, fed by the agent loop observation, see `agentLoop.ts`.
+ * - `lobehub_internal_*`: calls of LobeHub's other services, and the certificate shown to them, see
+ *   `internalServices.ts`.
  * - whatever `extend` registers, such as the hosted build's database pool metrics.
  *
  * Nothing here does I/O on the request path; labels carry no user, workspace or model.
@@ -24,6 +26,9 @@ import { afterTaskStats } from '../../../utils/requestScope';
 import { describeActiveAgentPhases, installAgentLoopMetrics } from './agentLoop';
 import { createEventLoopStalls, DEFAULT_STALL_THRESHOLD_MS } from './eventLoopStalls';
 import { createHttpRequestMetrics } from './httpRequests';
+import { installInternalServiceMetrics } from './internalServices';
+import { installLoopBrowserMetrics } from './loopBrowser';
+import { installLoopHostMetrics } from './loopHost';
 import { createRouteClassifier, createTrpcProcedureReader } from './routeLabel';
 import { createSlowRequestLog, DEFAULT_SLOW_REQUEST_MS } from './slowRequests';
 import { type StallStackWatchdog, startStallStackWatchdog } from './stallStackWatchdog';
@@ -100,6 +105,9 @@ export const createServerMetrics = ({
         query: (_pool, _outcome, seconds) => slowRequests.record('db', seconds * 1000),
       })
     : undefined;
+  const uninstallLoopBrowserMetrics = installLoopBrowserMetrics(registers);
+  const uninstallLoopHostMetrics = installLoopHostMetrics(registers);
+  const uninstallInternalServiceMetrics = installInternalServiceMetrics(registers);
   let stackWatchdog: StallStackWatchdog | undefined;
   if (stallStackCaptureMs > 0) {
     try {
@@ -210,6 +218,9 @@ export const createServerMetrics = ({
     stop() {
       stalls.stop();
       uninstallAgentLoopMetrics();
+      uninstallLoopBrowserMetrics();
+      uninstallLoopHostMetrics();
+      uninstallInternalServiceMetrics();
       stopObservingPools?.();
       void stackWatchdog?.stop();
       registry.clear();

@@ -9,10 +9,19 @@ export default {
     'Optional · Up to 5 files, 4 MB total. Attachments are sent to the support team.',
   'reportProblem.attachments.add': 'Add attachments',
   'reportProblem.attachments.trigger': 'Paste, drop, or click to add files',
+  'openAgent': 'Open {{name}}',
   'standalone.notFound': 'This topic does not exist, or you do not have access',
   'actions.addNewTopic': 'Start new topic',
   'actions.addNewTopicInProject': 'Start new topic in {{directory}}',
   'actions.autoRename': 'Smart rename',
+  'actions.confirmNewHarness':
+    'From the next message on, this topic uses the new engine for everyone in it. It can’t be switched back.',
+  'actions.confirmNewHarnessNotDeployed':
+    'This deployment doesn’t have the new engine yet. Once it does, this topic uses the new engine for everyone in it. It can’t be switched back.',
+  'actions.newHarnessPaused':
+    'The new engine isn’t taking topics at the moment. This topic keeps working as before.',
+  'actions.useNewHarness': 'Use the new engine',
+  'actions.usingNewHarness': 'Using the new engine',
   'actions.diagnose': 'Check message chain',
   'actions.archiveMergedPullRequests': 'Archive topics with merged PRs',
   'actions.archiveMergedPullRequestsOwn': 'Archive my topics with merged PRs',
@@ -76,6 +85,8 @@ export default {
   'actions.removeUnstarredOwn': 'Delete my unstarred topics',
   'actions.removeUnpinnedWorkspace': 'Delete all unpinned topics',
   'channelRunTopics.empty': 'No channel conversations yet',
+  'channelRunTopics.guestHint': '{{name}} started this in a Channel. Reply to them there.',
+  'channelRunTopics.openChannel': 'Open Channel',
   'channelRunTopics.unknownRequester': 'Former member',
   'channelRunTopics.untitled': 'Untitled topic',
   'defaultTitle': 'Default topic',

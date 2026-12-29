@@ -18,13 +18,6 @@ vi.mock('@lobechat/model-runtime', (...args) =>
   ),
 );
 
-const findAiModelByIdAndProvider = vi.hoisted(() => vi.fn());
-vi.mock('@/database/models/aiModel', () => ({
-  AiModelModel: class {
-    findByIdAndProvider = findAiModelByIdAndProvider;
-  },
-}));
-
 const { ssrfSafeFetch: mockSsrfSafeFetch } = vi.hoisted(() => ({ ssrfSafeFetch: vi.fn() }));
 
 vi.mock('@lobechat/ssrf-safe-fetch', () => ({ ssrfSafeFetch: mockSsrfSafeFetch }));
@@ -196,67 +189,6 @@ describe('AgentRuntimeService', () => {
       expect(mockCoordinator.tryClaimStep).not.toHaveBeenCalled();
     });
 
-    it('should prefer the user model context window for compression', async () => {
-      findAiModelByIdAndProvider.mockResolvedValueOnce({ contextWindowTokens: 272_000 });
-
-      let capturedConfig: any;
-      const serviceWithFactory = new AgentRuntimeService(mockDb, mockUserId, {
-        agentFactory: (config) => {
-          capturedConfig = config;
-          return { runner: vi.fn() } as any;
-        },
-      });
-
-      await (serviceWithFactory as any).createAgentRuntime({
-        agentState: {
-          world: { agent: { chatConfig: { enableContextCompression: true } } },
-          modelRuntimeConfig: { model: 'gpt-5.6-sol', provider: 'openai' },
-        },
-        operationId: 'test-operation-1',
-        stepIndex: 1,
-      });
-
-      expect(findAiModelByIdAndProvider).toHaveBeenCalledWith('gpt-5.6-sol', 'openai');
-      expect(getModelPropertyWithFallback).not.toHaveBeenCalled();
-      expect(capturedConfig).toEqual(
-        expect.objectContaining({
-          compressionConfig: expect.objectContaining({
-            enabled: true,
-            maxWindowToken: 272_000,
-          }),
-        }),
-      );
-    });
-
-    it('should fall back to the model bank when the user model context window is invalid', async () => {
-      findAiModelByIdAndProvider.mockResolvedValueOnce({ contextWindowTokens: 0 });
-      vi.mocked(getModelPropertyWithFallback).mockResolvedValueOnce(200_000);
-
-      let capturedConfig: any;
-      const serviceWithFactory = new AgentRuntimeService(mockDb, mockUserId, {
-        agentFactory: (config) => {
-          capturedConfig = config;
-          return { runner: vi.fn() } as any;
-        },
-      });
-
-      await (serviceWithFactory as any).createAgentRuntime({
-        agentState: {
-          world: { agent: { chatConfig: { enableContextCompression: true } } },
-          modelRuntimeConfig: { model: 'gpt-4o-mini', provider: 'openai' },
-        },
-        operationId: 'test-operation-1',
-        stepIndex: 1,
-      });
-
-      expect(getModelPropertyWithFallback).toHaveBeenCalledWith(
-        'gpt-4o-mini',
-        'contextWindowTokens',
-        'openai',
-      );
-      expect(capturedConfig.compressionConfig.maxWindowToken).toBe(200_000);
-    });
-
     describe('when the run owner is banned', () => {
       const stubOwner = (owner: { banExpires: Date | null; banned: boolean | null }) => {
         const limit = vi.fn().mockResolvedValue([owner]);
@@ -337,6 +269,58 @@ describe('AgentRuntimeService', () => {
         }),
       );
     });
+
+    it.each([
+      {
+        cardWindow: 128_000,
+        expected: 200_000,
+        name: 'a window the user set',
+        userWindow: 200_000,
+      },
+      { cardWindow: 128_000, expected: 128_000, name: 'the card for a row with 0', userWindow: 0 },
+      { cardWindow: 128_000, expected: 128_000, name: 'the card for no window', userWindow: null },
+      {
+        cardWindow: 128_000,
+        expected: 128_000,
+        factsModel: 'another-model',
+        name: 'the card when the facts are for another model',
+        userWindow: 200_000,
+      },
+    ])(
+      'compresses against $name',
+      async ({ cardWindow, expected, factsModel = 'my-model', userWindow }) => {
+        vi.mocked(getModelPropertyWithFallback).mockResolvedValue(cardWindow);
+
+        let capturedConfig: any;
+        const serviceWithFactory = new AgentRuntimeService(mockDb, mockUserId, {
+          agentFactory: (config) => {
+            capturedConfig = config;
+            return { runner: vi.fn() } as any;
+          },
+        });
+
+        await (serviceWithFactory as any).createAgentRuntime({
+          agentState: {
+            modelRuntimeConfig: {
+              model: 'my-model',
+              modelFacts: {
+                cards: [],
+                model: factsModel,
+                provider: 'openai',
+                userModelRow: { contextWindowTokens: userWindow },
+              },
+              provider: 'openai',
+            },
+            world: { agent: {} as any },
+          },
+          operationId: 'test-operation-1',
+          stepIndex: 1,
+        });
+
+        expect(capturedConfig.compressionConfig.maxWindowToken).toBe(expected);
+        vi.mocked(getModelPropertyWithFallback).mockReset();
+      },
+    );
 
     it('should fall back to undefined maxWindowToken when model lookup misses', async () => {
       vi.mocked(getModelPropertyWithFallback).mockResolvedValueOnce(undefined);

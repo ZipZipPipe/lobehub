@@ -144,6 +144,12 @@ const AiProviderSdkTypes = [
 
 export interface AiProviderSettings {
   /**
+   * The runtime adapter reads `payload.deploymentName` and builds the request model from it,
+   * so callers send the logical model id and the deployment name side by side. Leave it unset
+   * for an adapter that does not: the field would go upstream as an unknown parameter.
+   */
+  acceptDeploymentName?: boolean;
+  /**
    * Authentication type for the provider
    * @default 'apiKey'
    */
@@ -208,6 +214,12 @@ export interface AiProviderSettings {
 
   responseAnimation?: ResponseAnimation;
   /**
+   * Id prefixes (case-insensitive) of the models that use the Responses API while the user
+   * has not touched the provider's Responses switch. An explicit on or off still wins, and
+   * "on" covers every model of the provider.
+   */
+  responsesApiModels?: string[];
+  /**
    * default openai
    */
   sdkType?: AiProviderSDKType;
@@ -242,6 +254,7 @@ const OAuthDeviceFlowConfigSchema = z.object({
 });
 
 export const AiProviderSettingsSchema = z.object({
+  acceptDeploymentName: z.boolean().optional(),
   authType: z.enum(AiProviderAuthTypes).optional(),
   checkMode: z.enum(['chat', 'credentials']).optional(),
   defaultShowBrowserRequest: z.boolean().optional(),
@@ -266,6 +279,7 @@ export const AiProviderSettingsSchema = z.object({
     })
     .or(ResponseAnimationType)
     .optional(),
+  responsesApiModels: z.array(z.string()).optional(),
   sdkType: z.enum(AiProviderSdkTypes).optional(),
   searchMode: z.enum(['params', 'internal']).optional(),
   showAddNewModel: z.boolean().optional(),

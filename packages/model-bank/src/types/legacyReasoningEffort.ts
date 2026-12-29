@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { LEGACY_CARD_EFFORT_KEYS } from './legacyCardEffortKeys';
 import {
   createReasoningEffortSettings,
+  normalizeReasoningEffortLevel,
   type ReasoningEffortLevel,
   ReasoningEffortLevelSchema,
 } from './reasoningEffort';
@@ -43,7 +44,7 @@ export const LEGACY_EFFORT_LEVELS: Record<string, ReasoningEffortLevel[]> = {
   grok4_6ReasoningEffort: ['low', 'medium', 'high', 'xhigh'],
   grok4_7ReasoningEffort: ['low', 'medium', 'high', 'xhigh'],
   grok4_20ReasoningEffort: ['low', 'medium', 'high', 'xhigh'],
-  hy3ReasoningEffort: ['no_think', 'low', 'high'],
+  hy3ReasoningEffort: ['none', 'low', 'high'],
   kimiK3ReasoningEffort: ['low', 'high', 'max'],
   opus47Effort: ['low', 'medium', 'high', 'xhigh', 'max'],
   qwen38ReasoningEffort: ['none', 'low', 'medium', 'xhigh'],
@@ -174,17 +175,20 @@ export const migrateReasoningConfig = (
 
   const next = { ...config };
   for (const key of present) delete next[key];
+  if (next.reasoningEffort !== undefined)
+    next.reasoningEffort = normalizeReasoningEffortLevel(next.reasoningEffort);
 
+  const levelOf = (key: string) => normalizeReasoningEffortLevel(config[key]);
   const isOffered = (key: string) =>
-    LEGACY_EFFORT_LEVELS[key].includes(config[key] as ReasoningEffortLevel);
+    LEGACY_EFFORT_LEVELS[key].includes(levelOf(key) as ReasoningEffortLevel);
 
   if (effortKey && effortKey in LEGACY_EFFORT_LEVELS && config[effortKey] !== undefined) {
-    if (isOffered(effortKey)) next.reasoningEffort = config[effortKey];
+    if (isOffered(effortKey)) next.reasoningEffort = levelOf(effortKey);
     else if (effortKey !== 'reasoningEffort') delete next.reasoningEffort;
     return { conflict: false, next };
   }
 
-  const values = new Set(present.filter(isOffered).map((key) => config[key]));
+  const values = new Set(present.filter(isOffered).map(levelOf));
   if (next.reasoningEffort !== undefined) values.add(next.reasoningEffort);
   if (values.size > 1) return { conflict: true };
 

@@ -8,3 +8,5 @@ npm-debug.log
 .github
 *.md
 .env.example
+# Has its own image, built from that directory.
+go

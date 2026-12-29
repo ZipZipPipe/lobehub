@@ -3,6 +3,7 @@ import { ordinaryDocumentAccessScope } from '@lobechat/types';
 
 import { AgentDocumentRepository } from '../../../repositories/agentDocument';
 import type { LobeChatDatabase, Transaction } from '../../../type';
+import type { DocumentBodyCopyOptions } from '../../../utils/documentBody';
 import type {
   AgentDocument,
   AgentDocumentContextQueryOptions,
@@ -284,7 +285,7 @@ export class AgentDocumentModel {
   async copy(
     documentId: string,
     newTitle?: string,
-    options?: Pick<AgentDocumentCreateParams, 'createdByAgentId'>,
+    options?: DocumentBodyCopyOptions & Pick<AgentDocumentCreateParams, 'createdByAgentId'>,
   ): Promise<AgentDocument | undefined> {
     return this.repository.copy(documentId, newTitle, options);
   }
@@ -383,6 +384,24 @@ export class AgentDocumentModel {
 
   async listBindingStatesByRefs(agentId: string, refs: string[]) {
     return queries.listBindingStatesByRefs(this.ctx, agentId, refs);
+  }
+
+  /** Which of these document or binding ids this conversation has no readable binding for. */
+  async listUnreadableRefs(agentId: string, refs: string[]): Promise<string[]> {
+    return queries.listUnreadableRefs(this.ctx, agentId, refs);
+  }
+
+  /** Which of these binding, document or file ids are the agent's documents, with their binding ids. */
+  async findBindingIdsByRefs(agentId: string, ids: string[]): Promise<Record<string, string[]>> {
+    return queries.findBindingIdsByRefs(this.ctx, agentId, ids);
+  }
+
+  /** Which of these binding ids earlier prompts of a conversation may have shown. */
+  async listPossiblyInjectedBindingIds(
+    bindingIds: string[],
+    options: Parameters<typeof queries.listPossiblyInjectedBindingIds>[2],
+  ): Promise<string[]> {
+    return queries.listPossiblyInjectedBindingIds(this.ctx, bindingIds, options);
   }
 
   /** Which of these document or file ids the agent keeps out of conversations others can see. */
