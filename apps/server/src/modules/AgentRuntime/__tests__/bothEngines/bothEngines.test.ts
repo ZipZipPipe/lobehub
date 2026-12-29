@@ -31,8 +31,8 @@ import retry from './retry.json';
 import stop from './stop.json';
 
 /**
- * A few cases that the engine in TypeScript and the one in Go (`go/loop`) both have to pass:
- * `go/loop/bothengines` reads the same files. They stand for each kind of rule and do not
+ * A few cases that the engine in TypeScript and the one in Go (`go/internal/agentruntime`) both have to pass:
+ * `go/internal/parity/bothengines` reads the same files. They stand for each kind of rule and do not
  * replace the tests of either engine.
  *
  * `UPDATE_ENGINE_CASES=1` writes the answers of this engine into the files. Do that only
@@ -116,14 +116,21 @@ const answers: Record<string, (input: any) => unknown> = {
     };
   },
 
-  context: async ({ capabilities, ...input }) => {
+  context: async ({ capabilities, deletedSources, revokedSources = [], ...input }) => {
+    const among = (sources: string[]) => async (ids: string[]) =>
+      ids.filter((id) => sources.includes(id));
     const { messages, metadata } = await serverMessagesEngine({
       ...input,
       capabilities: Object.fromEntries(
         Object.entries(capabilities).map(([name, can]) => [name, () => can]),
       ),
       ...(input.contextReplay && {
-        contextReplay: { ...input.contextReplay, validateSources: async () => [] },
+        contextReplay: {
+          ...input.contextReplay,
+          // A host from before this question does not know which ones were deleted.
+          ...(deletedSources && { findDeletedSources: among(deletedSources) }),
+          validateSources: among(revokedSources),
+        },
       }),
     });
     return {

@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   recordStart: vi.fn(),
   waitForVerifyPlan: vi.fn(),
   resolveDeviceDispatchAuthorizationFailure: vi.fn(),
+  resolveHeteroBrainRoute: vi.fn().mockResolvedValue(undefined),
   resolveSandboxSessionConfig: vi.fn(),
   scheduleTimedOutDispatchConfirmation: vi.fn(),
   selectCodexDeviceDispatch: vi.fn(),
@@ -40,6 +41,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/business/server/channel/featureGate', () => ({
   isChannelEnabled: mocks.isChannelEnabled,
+}));
+
+vi.mock('@/business/server/heteroBrainRoute', () => ({
+  resolveHeteroBrainRoute: mocks.resolveHeteroBrainRoute,
 }));
 
 vi.mock('@/server/services/agentRuntime/CompletionLifecycle', () => ({
@@ -1030,9 +1035,13 @@ describe('dispatchHeteroAgent — cloud sandbox', () => {
       const context = mocks.spawnHeteroSandbox.mock.calls[0][0].systemContext ?? '';
       expect(context.includes('lh channel post')).toBe(enabled);
       expect(context.includes('lh channel list')).toBe(enabled);
-      const grant = enabled ? [{ channelPostOperationId: result.operationId }] : [];
+      const grant = {
+        ...(enabled && { channelPostOperationId: result.operationId }),
+        deviceExecOperationId: result.operationId,
+        deviceExecWorkspaceId: deps.workspaceId,
+      };
       expect(credsGet).toHaveBeenCalledWith('cred-1', { decrypt: true });
-      expect(mocks.signUserJWT).toHaveBeenCalledWith('user-1', '4h', ...grant);
+      expect(mocks.signUserJWT).toHaveBeenCalledWith('user-1', '4h', grant);
       expect(mocks.spawnHeteroSandbox).toHaveBeenCalledWith(
         expect.objectContaining({
           agentType: 'claude-code',
@@ -1094,7 +1103,10 @@ describe('dispatchHeteroAgent — cloud sandbox', () => {
     const result = await dispatchHeteroAgent(deps, sandboxCtx(), createInput('claude-code'));
 
     expect(mocks.signUserJWT).toHaveBeenCalledTimes(1);
-    expect(mocks.signUserJWT).toHaveBeenCalledWith('user-1', '4h');
+    expect(mocks.signUserJWT).toHaveBeenCalledWith('user-1', '4h', {
+      deviceExecOperationId: result.operationId,
+      deviceExecWorkspaceId: deps.workspaceId,
+    });
     expect(result).toMatchObject({ success: true, token: undefined });
   });
 
@@ -1293,5 +1305,59 @@ describe('explicit topic-status opt-in', () => {
       'active',
     );
     expect(mocks.executeToolCall).not.toHaveBeenCalled();
+  });
+});
+
+describe('Brain-Hand topic run-account device matching', () => {
+  const emptyMarketService = {
+    market: { creds: { list: vi.fn().mockResolvedValue({ data: [] }) } },
+  };
+
+  it('ignores stale topic heteroRunAccount from another device when resolving brain route', async () => {
+    mocks.resolveHeteroBrainRoute.mockClear();
+    mocks.resolveHeteroBrainRoute.mockResolvedValue(undefined);
+    const { deps, topicModel } = createDeps({
+      getMarketService: vi.fn().mockResolvedValue(emptyMarketService),
+    });
+    topicModel.findById.mockResolvedValue({
+      metadata: {
+        heteroRunAccount: { accountId: 'device-login', deviceId: 'dev-old' },
+      },
+    });
+    mocks.planDeviceRun.mockResolvedValueOnce({ kind: 'sandbox' });
+
+    await dispatchHeteroAgent(
+      deps,
+      createCtx({ executionTarget: 'sandbox', heterogeneousProvider: { type: 'claude-code' } }),
+      createInput('claude-code'),
+    );
+
+    expect(mocks.resolveHeteroBrainRoute).toHaveBeenCalledWith(
+      expect.not.objectContaining({ accountId: expect.anything() }),
+    );
+  });
+
+  it('forwards topic heteroRunAccount when its deviceId matches the current target', async () => {
+    mocks.resolveHeteroBrainRoute.mockClear();
+    mocks.resolveHeteroBrainRoute.mockResolvedValue(undefined);
+    const { deps, topicModel } = createDeps({
+      getMarketService: vi.fn().mockResolvedValue(emptyMarketService),
+    });
+    topicModel.findById.mockResolvedValue({
+      metadata: {
+        heteroRunAccount: { accountId: 'pur-pinned', deviceId: '__agent__' },
+      },
+    });
+    mocks.planDeviceRun.mockResolvedValueOnce({ kind: 'sandbox' });
+
+    await dispatchHeteroAgent(
+      deps,
+      createCtx({ executionTarget: 'sandbox', heterogeneousProvider: { type: 'claude-code' } }),
+      createInput('claude-code'),
+    );
+
+    expect(mocks.resolveHeteroBrainRoute).toHaveBeenCalledWith(
+      expect.objectContaining({ accountId: 'pur-pinned' }),
+    );
   });
 });

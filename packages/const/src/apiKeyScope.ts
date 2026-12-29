@@ -465,7 +465,7 @@ export const TRPC_NAMESPACE_API_KEY_RULES: Record<string, TrpcNamespaceScopeRule
   agentLabel: rw('agent:read', 'agent:write'),
   // Owner views include private tool inputs. A run or scoped key must not
   // approve actions, claim browser tools or submit receipts on the user's behalf.
-  agentLoop: 'blocked',
+  goAgentRuntime: 'blocked',
   agentNotify: rw('agent:read', 'agent:write'),
   agentQuota: rw('agent:read', null),
   // share management toggles a public entry point and monthly spend caps
@@ -824,6 +824,7 @@ export const TRPC_PROCEDURE_SCOPE_GRANTS: Record<string, ApiKeyScope> = {
   // the machine the run is on. `device:exec` is internal, so restricted keys
   // stay blocked
   'device.mintDeviceExecToken': 'device:exec',
+  'device.mintDeviceRunContext': 'device:exec',
   // when the ticket is refused for want of a grant, `lh device exec` asks the
   // device's managers for one and waits on it; both procedures act only on the
   // caller's own request

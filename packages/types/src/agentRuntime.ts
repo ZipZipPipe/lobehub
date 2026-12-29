@@ -224,6 +224,12 @@ export interface SpendOrigin {
    * as the run's LLM calls.
    */
   billingAgentId?: string;
+  /**
+   * Agent runtime operation whose tool call triggered this spend (server-derived), stamped on the
+   * spend log so billed work the operation's own cost does not include, such as an image
+   * generation that finishes asynchronously, can be added back to what the run delivered.
+   */
+  operationId?: string;
   /** Request source, see {@link RequestTrigger}. */
   trigger?: string;
   /** Attribution only. Funding follows this visitor's ordinary account in the named scope. */
@@ -378,6 +384,12 @@ export const AgentRuntimeErrorType = {
    * the same tokens again, so it is not retried.
    */
   LlmStepTimeout: 'LlmStepTimeout',
+  /**
+   * The model provider did not start to answer, fell silent in the middle of an
+   * answer, or sent next to no output for a long time, so the call was stopped.
+   * `body.stage` says which, `body.elapsedMs` how long the call had taken.
+   */
+  ProviderResponseTimeout: 'ProviderResponseTimeout',
 
   InvalidOllamaArgs: 'InvalidOllamaArgs',
   /**

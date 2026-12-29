@@ -94,9 +94,9 @@ describe('HETERO_CALLER_SCOPES', () => {
     ['channel.sendMessage', 'mutation'],
     ['channel.toggleReaction', 'mutation'],
     // A device run cannot read, steer or answer the turns of its owner.
-    ['agentLoop.view', 'query'],
-    ['agentLoop.command', 'mutation'],
-    ['agentLoop.receipt', 'mutation'],
+    ['goAgentRuntime.view', 'query'],
+    ['goAgentRuntime.command', 'mutation'],
+    ['goAgentRuntime.receipt', 'mutation'],
   ] as const)('does not reach %s', (path, type) => {
     expect(reaches(HETERO_CALLER_SCOPES, path, type)).toBe(false);
   });
@@ -113,6 +113,7 @@ describe('HETERO_CALLER_SCOPES', () => {
     ['device.wakeManagedDevice', 'mutation'],
     // `lh device exec` on a workspace device (the per-device exec ticket)
     ['device.mintDeviceExecToken', 'mutation'],
+    ['device.mintDeviceRunContext', 'mutation'],
     ['agentTrace.listOperations', 'query'],
     ['agentTrace.getSnapshotUrl', 'query'],
     // `lh artboard create|list|read|update|files`
@@ -146,14 +147,15 @@ describe('HETERO_CALLER_SCOPES', () => {
     ['channel.emoji.packs', 'query'],
     ['device.wakeManagedDevice', 'mutation'],
     ['device.mintDeviceExecToken', 'mutation'],
+    ['device.mintDeviceRunContext', 'mutation'],
     ['agentTrace.listOperations', 'query'],
-    ['agentLoop.view', 'query'],
-    ['agentLoop.threadRun', 'query'],
-    ['agentLoop.previewContext', 'query'],
-    ['agentLoop.contextSummary', 'query'],
-    ['agentLoop.command', 'mutation'],
-    ['agentLoop.claim', 'mutation'],
-    ['agentLoop.receipt', 'mutation'],
+    ['goAgentRuntime.view', 'query'],
+    ['goAgentRuntime.threadRun', 'query'],
+    ['goAgentRuntime.previewContext', 'query'],
+    ['goAgentRuntime.contextSummary', 'query'],
+    ['goAgentRuntime.command', 'mutation'],
+    ['goAgentRuntime.claim', 'mutation'],
+    ['goAgentRuntime.receipt', 'mutation'],
     ['artboard.list', 'query'],
     ['artboard.update', 'mutation'],
     ['artboard.publish', 'mutation'],

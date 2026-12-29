@@ -1,4 +1,5 @@
 import { ACCEPTANCE_EXTENSION_CLIENT_ID, ACCEPTANCE_REVIEW_SCOPE } from '@lobechat/const';
+import { Code, ConnectError } from '@lobechat/proto/client';
 import { TokenService } from '@lobechat/proto/oidc';
 import {
   DEVICE_EXEC_JWT_PURPOSE,
@@ -25,7 +26,7 @@ interface TokenType {
 
 /**
  * The tokens that LobeHub's services show each other, by the name they are registered with in the
- * OIDC service (`go/oidc/tokens/types.go`), which also knows the claims and the longest lifetime
+ * OIDC service (`go/pkg/oidc/tokens/types.go`), which also knows the claims and the longest lifetime
  * of each. A test compares the two.
  */
 export const TOKEN_TYPES = {
@@ -43,7 +44,7 @@ export const TOKEN_TYPES = {
     purpose: 'hetero-operation',
   },
   'lobe-internal-call': { purpose: 'lobe-internal-call' },
-  // Tickets for the gateway of the agent loop, each good for one use (`go/verify/loop.go`).
+  // Tickets for the gateway of Agent Runtime, each good for one use (`go/pkg/verify/loop.go`).
   'agent-runtime-browser': {
     audience: 'urn:lobehub:agent-runtime:gateway',
     id: true,
@@ -168,3 +169,15 @@ const signLocally = async (type: TokenType, { claims, expires, subject }: TokenR
 export const issueToken = async (type: keyof typeof TOKEN_TYPES, request: TokenRequest) =>
   (await issueByOidcService(type, request)) ??
   signLocally(TOKEN_TYPES[type], { ...request, claims: withoutEmpty(request.claims) });
+
+/**
+ * During a rolling upgrade, an older OIDC service explicitly rejects the two
+ * new optional CLI sandbox claims. Only that precise protocol response permits
+ * retrying the same signer without the delegation capability. Never treat an
+ * authorization, transport, or other validation failure as compatibility.
+ */
+export const isUnsupportedDeviceExecClaim = (error: unknown): boolean =>
+  error instanceof ConnectError &&
+  error.code === Code.InvalidArgument &&
+  (error.rawMessage === 'the type has no claim "device_exec_operation_id"' ||
+    error.rawMessage === 'the type has no claim "device_exec_workspace_id"');

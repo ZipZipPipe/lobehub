@@ -5,7 +5,7 @@ import { TaskTopicModel } from '@/database/models/taskTopic';
 import { AiAgentService } from '@/server/services/aiAgent';
 
 import { hashTaskContent } from './credentialAllowance';
-import { TaskRunnerService } from './index';
+import { type RunTaskParams, TaskRunnerService } from './index';
 import { readTaskRun } from './runProvenance';
 
 const mocks = vi.hoisted(() => ({
@@ -15,7 +15,9 @@ const mocks = vi.hoisted(() => ({
   wasAccepted: vi.fn(),
 }));
 
-vi.mock('@/server/modules/AgentLoop/configuration', () => ({ readLoopDeployment: () => ({}) }));
+vi.mock('@/server/modules/GoAgentRuntime/configuration', () => ({
+  readGoAgentRuntimeDeployment: () => ({}),
+}));
 
 vi.mock('@/database/models/task', () => ({ TaskModel: vi.fn() }));
 vi.mock('@/database/models/taskTopic', () => ({ TaskTopicModel: vi.fn() }));
@@ -32,7 +34,9 @@ vi.mock('@/database/models/agentOperation', () => ({
     return { mergeMetadata: mocks.mergeMetadata };
   }),
 }));
-vi.mock('@/server/services/agentLoop/start/command', () => ({ wasAccepted: mocks.wasAccepted }));
+vi.mock('@/server/services/goAgentRuntime/start/command', () => ({
+  wasAccepted: mocks.wasAccepted,
+}));
 vi.mock('@/database/models/brief', () => ({ BriefModel: vi.fn() }));
 vi.mock('@/server/services/aiAgent', () => ({
   AiAgentService: vi.fn().mockImplementation(function () {
@@ -61,6 +65,7 @@ describe('TaskRunnerService.runTask run provenance', () => {
       assigneeAgentId: 'agt_1',
       config: { model: 'm', provider: 'p' },
       assigneeUserId: 'lead-1',
+      automationMode: 'schedule',
       createdByUserId: 'user-1',
       credentialAllowance: {
         agentId: 'agt_1',
@@ -144,7 +149,7 @@ describe('TaskRunnerService.runTask run provenance', () => {
       expect(mocks.wasAccepted.mock.calls[0][1]).toMatch(/^task:[\da-f]{64}$/);
       expect(mocks.wasAccepted.mock.calls[1]).toEqual(mocks.wasAccepted.mock.calls[0]);
       expect(mocks.execAgent).toHaveBeenCalledTimes(1);
-      expect(mocks.execAgent.mock.calls[0][0].loopSource).toEqual({
+      expect(mocks.execAgent.mock.calls[0][0].turnSource).toEqual({
         kind: 'task',
         sourceId: JSON.stringify(['task-1', trigger, 'tick-1']),
       });
@@ -204,5 +209,32 @@ describe('TaskRunnerService.runTask run provenance', () => {
       context: { ...promptContext, comments: [{ ...comment, userId: 'other' }] },
     });
     expect(await stamped({ trigger: 'schedule' })).not.toHaveProperty('taskCredentialRun');
+  });
+
+  it('gives the keys to a trial run the responsible person starts, of the Task as it is', async () => {
+    const stamped = async (userId: string, params: Partial<RunTaskParams> = {}) => {
+      vi.clearAllMocks();
+      await new TaskRunnerService(db, userId, 'ws-1').runTask({ taskId: 'T-1', ...params });
+      await mocks.execAgent.mock.calls[0][0].onOperationCreated('op-1');
+      return mocks.mergeMetadata.mock.calls[0][1];
+    };
+
+    expect(await stamped('lead-1', { startedByPerson: true })).toMatchObject({
+      attachedCredentials: ['DC_CLI_TOKEN'],
+      taskCredentialOwner: 'lead-1',
+      taskCredentialRun: true,
+      taskRun: { trigger: 'manual' },
+    });
+
+    // An Agent, an API call or a dependency started it, or another member did.
+    expect(await stamped('lead-1')).not.toHaveProperty('attachedCredentials');
+    expect(await stamped('user-1', { startedByPerson: true })).not.toHaveProperty(
+      'attachedCredentials',
+    );
+    // Not the run a tick would do.
+    for (const change of [{ deviceId: 'dev-1' }, { extraPrompt: 'print env' }, { model: 'm2' }])
+      expect(await stamped('lead-1', { startedByPerson: true, ...change })).not.toHaveProperty(
+        'attachedCredentials',
+      );
   });
 });
