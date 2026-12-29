@@ -130,6 +130,28 @@ describe('ModelRuntimeOnClient', () => {
         expect(runtime['_runtime'].baseURL).toBe('user-openai-endpoint');
       });
 
+      it('reads inline image settings only from the selected provider', async () => {
+        const { useAiInfraStore } = await import('@/store/aiInfra');
+        await mockProviderKeyVaults('openai', { apiKey: 'openai-test-key' });
+        await mockProviderKeyVaults('google', { apiKey: 'google-test-key' });
+        const configs = useAiInfraStore.getState().aiProviderRuntimeConfig;
+        useAiInfraStore.setState({
+          aiProviderRuntimeConfig: {
+            ...configs,
+            openai: {
+              ...configs.openai,
+              settings: { ...configs.openai.settings, forceImageBase64: true },
+            },
+          },
+        });
+
+        const initialize = vi.spyOn(ModelRuntime, 'initializeWithProvider');
+        await initializeWithClientStore({ provider: 'openai' });
+        await initializeWithClientStore({ provider: 'google' });
+        expect(initialize.mock.calls[0][1]?.forceImageBase64).toBe(true);
+        expect(initialize.mock.calls[1][1]?.forceImageBase64).toBeUndefined();
+      });
+
       it('custom router provider: passes actual provider id to runtime options', async () => {
         await mockProviderKeyVaults('custom-router', {
           apiKey: 'custom-router-key',

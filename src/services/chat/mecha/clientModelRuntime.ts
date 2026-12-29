@@ -1,4 +1,4 @@
-import { getAiInfraStoreState } from '@/store/aiInfra';
+import { aiProviderSelectors, getAiInfraStoreState } from '@/store/aiInfra';
 
 import { createPayloadWithKeyVaults } from '../../_auth';
 
@@ -41,7 +41,9 @@ export const initializeWithClientStore = async ({
    */
   return ModelRuntime.initializeWithProvider(runtimeProvider ?? provider, {
     ...commonOptions,
-    forceImageBase64: getAiInfraStoreState().runtimeConfig[provider]?.settings?.forceImageBase64,
+    forceImageBase64:
+      aiProviderSelectors.providerConfigById(provider)(getAiInfraStoreState())?.settings
+        ?.forceImageBase64,
     ...providerAuthPayload,
     ...payload,
     providerId: provider,
