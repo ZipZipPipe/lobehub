@@ -13,9 +13,8 @@ export interface PromptRewriteSystemAgent extends Omit<SystemAgentItem, 'enabled
 export interface UserSystemAgentConfig {
   agentMeta: SystemAgentItem;
   /**
-   * Speech-to-text model that transcribes voice messages for runtimes that only take text
-   * (heterogeneous agents). Empty `model`/`provider` means unconfigured: voice input that
-   * depends on transcription stays hidden.
+   * Speech-to-text model for voice turns without native audio input. Empty model or
+   * provider disables transcription. Text-only external agents require this service.
    */
   asr: SystemAgentItem;
   /** Decision model selecting which Channel members should respond to an unmentioned message. */

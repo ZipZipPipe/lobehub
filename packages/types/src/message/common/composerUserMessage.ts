@@ -23,6 +23,7 @@ export const ComposerUserMessageMetadataSchema = MessageMetadataSchema.pick({
   localSystemToolSnapshots: true,
   mcpAppSource: true,
   pageSelections: true,
+  transcribedVoiceFileIds: true,
 });
 
 export type ComposerUserMessageMetadata = z.infer<typeof ComposerUserMessageMetadataSchema>;

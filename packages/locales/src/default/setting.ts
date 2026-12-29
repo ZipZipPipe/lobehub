@@ -2530,7 +2530,7 @@ export default {
     'Task and goal acceptance. It reads screenshot evidence, so only vision models are listed',
   'serviceModel.tier.verify.title': 'Acceptance model',
   'serviceModel.voice.desc':
-    'Turns voice messages into text for external agents that only accept text',
+    'Models that support audio receive the recording directly. Other models use the selected transcription service.',
   'serviceModel.voice.title': 'Voice',
   'serviceModel.topicAutoSummary.desc':
     'Summarizes topics created in the rolling 24-hour window after one hour without message activity.',
@@ -3023,7 +3023,7 @@ When I am ___, I need ___
     'Model used to generate names, descriptions, avatars, and tags',
   'systemAgent.agentMeta.title': 'Profile generation',
   'systemAgent.asr.modelDesc':
-    'Transcribes voice messages to Claude Code and other external agents, which only accept text. Voice input for those agents stays hidden while no model is set or its provider is not enabled.',
+    'Transcribes voice messages for models without audio input and for text-only external agents such as Claude Code.',
   'systemAgent.asr.placeholder': 'Select a speech-to-text model',
   'systemAgent.asr.title': 'Voice message transcription',
   'systemAgent.expertise.modelDesc':

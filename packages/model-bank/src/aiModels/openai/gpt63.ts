@@ -3,6 +3,7 @@ import type { AIChatModelCard } from '../../types/aiModel';
 export const openaiGpt63ChatModels: AIChatModelCard[] = [
   {
     abilities: {
+      audio: true,
       functionCall: true,
       reasoning: true,
       search: true,

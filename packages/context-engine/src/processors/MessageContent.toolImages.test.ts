@@ -52,6 +52,51 @@ const createMcpScreenshotMessage = (url = imageUrl, text = 'Screenshot taken'): 
     updatedAt: Date.now(),
   }) as UIChatMessage;
 
+describe('MessageContentProcessor voice and generated images', () => {
+  it('keeps the transcript without offering the recording to the fallback tool', async () => {
+    const processor = new MessageContentProcessor({
+      fileContext: { enabled: true },
+      isCanUseAudio: () => false,
+      model: 'text',
+      provider: 'test',
+    });
+    const message = {
+      role: 'user',
+      content: 'Transcript',
+      id: 'msg_voice',
+      audioList: [{ id: 'file_voice', url: 'https://app.lobehub.com/f/file_voice' }],
+      metadata: { transcribedVoiceFileIds: ['file_voice'] },
+    } as unknown as UIChatMessage;
+    const result = await processor.process(createContext([message]));
+    expect(result.messages[0].content).toEqual('Transcript');
+    expect(message.audioList).toHaveLength(1);
+  });
+
+  it('uses only the latest successful generated image batch for native vision', async () => {
+    const tool = (url: string) =>
+      ({
+        ...createMcpScreenshotMessage(url),
+        plugin: { identifier: 'lobe-image-generation', apiName: 'generateImage' },
+        pluginState: {
+          generations: [
+            { status: 'success', asset: { type: 'image', url } },
+            { status: 'failed', asset: { type: 'image', url } },
+            { status: 'success', asset: { type: 'video', url } },
+          ],
+        },
+      }) as unknown as UIChatMessage;
+    const history = [tool(imageUrl + 'old'), tool(imageUrl)];
+    const result = await createProcessor(true).process(createContext(history));
+    expect(result.messages[0].content).toBe(history[0].content);
+    expect(result.messages[1].content).toEqual([
+      { text: 'Screenshot taken', type: 'text' },
+      { image_url: { detail: 'auto', url: imageUrl }, type: 'image_url' },
+    ]);
+    const textOnly = await createProcessor(false).process(createContext(history));
+    expect(textOnly.messages[1].content).toBe(history[1].content);
+  });
+});
+
 describe('MessageContentProcessor MCP tool result images', () => {
   it('sends an MCP image to a vision model once, as an image part without its link', async () => {
     const result = await createProcessor(true).process(

@@ -535,6 +535,7 @@ export const MessageMetadataSchema = ModelUsageSchema.merge(ModelPerformanceSche
   operationId: z.string().min(1).optional(),
   orchestrationRole: z.enum(['supervisor', 'member']).optional(),
   pageSelections: z.array(PageSelectionSchema).optional(),
+  transcribedVoiceFileIds: z.array(z.string().min(1)).optional(),
   // Canonical nested shape — flat fields above are deprecated. Must be listed
   // here so zod doesn't strip them from writes going through UpdateMessageParamsSchema
   // (e.g. messageService.updateMessage, used by the heterogeneous-agent executor).
@@ -971,6 +972,8 @@ export interface MessageMetadata {
   totalTokens?: number;
   /** @deprecated use `metadata.performance` instead */
   tps?: number;
+  /** Recordings represented by the user text and kept for playback. */
+  transcribedVoiceFileIds?: string[];
   /**
    * Request source used by runtime routing, billing, and logs.
    */

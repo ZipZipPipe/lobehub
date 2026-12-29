@@ -24,13 +24,26 @@ import { systemAgentSelectors, userGeneralSettingsSelectors } from '@/store/user
 const isAsrProviderEnabled = (provider: string) => (s: AiInfraStore) =>
   !!provider && !!s.enabledAiProviders?.some((item) => item.id === provider);
 
+const isAsrModelEnabled = (model: string, provider: string) => (s: AiInfraStore) =>
+  isAsrProviderEnabled(provider)(s) &&
+  s.enabledAiModels?.some((m) => m.type === 'asr' && m.id === model && m.providerId === provider);
+
 /**
  * Heterogeneous agents take text only: their voice turns are transcribed before sending, so the
  * recorder depends on a configured speech-to-text model rather than on the conversation model
  * accepting audio.
  */
-export const isVoiceMessageTranscribed = (context: ConversationContext) =>
-  agentByIdSelectors.isAgentHeterogeneousById(context.agentId)(getAgentStoreState());
+export const isVoiceMessageTranscribed = (context: ConversationContext) => {
+  if (agentByIdSelectors.isAgentHeterogeneousById(context.agentId)(getAgentStoreState()))
+    return true;
+
+  const { model, provider } = getEffectiveConversationModelConfig(context);
+  if (!model || !provider) return false;
+  // Exclude analyzeMedia here. Native input wins over ASR, which wins over the tool.
+  if (getVoiceMessageCapability({ enableAgentMode: false, model, provider })) return false;
+  const asr = systemAgentSelectors.asr(getUserStoreState());
+  return !!isAsrModelEnabled(asr.model, asr.provider)(getAiInfraStoreState());
+};
 
 export const canSendVoiceMessage = (context: ConversationContext) => {
   const userState = getUserStoreState();
@@ -57,10 +70,13 @@ export const useCanSendVoiceMessage = (context: ConversationContext) => {
   const isTranscribed = useAgentStore(agentByIdSelectors.isAgentHeterogeneousById(context.agentId));
   const isAsrConfigured = useUserStore(systemAgentSelectors.isAsrConfigured);
   const asrProvider = useUserStore((s) => systemAgentSelectors.asr(s).provider);
+  const asrModel = useUserStore((s) => systemAgentSelectors.asr(s).model);
+  const asrModelReady = useAiInfraStore(isAsrModelEnabled(asrModel, asrProvider));
   const isAsrProviderReady = useAiInfraStore(isAsrProviderEnabled(asrProvider));
   const canSendRawAudio = useVoiceMessageCapability(model, provider, context.agentId);
 
   if (!enableVoiceMessage) return false;
 
-  return isTranscribed ? isAsrConfigured && isAsrProviderReady : canSendRawAudio;
+  if (isTranscribed) return isAsrConfigured && isAsrProviderReady;
+  return canSendRawAudio || !!(model && provider && asrModelReady);
 };

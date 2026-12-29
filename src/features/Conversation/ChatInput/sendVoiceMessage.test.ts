@@ -134,7 +134,11 @@ describe('sendVoiceMessage', () => {
 
     expect(transcribe).toHaveBeenCalledWith(voiceFile, undefined);
     expect(sendMessage).toHaveBeenCalledWith(
-      expect.objectContaining({ files: [voiceFile], message: 'list the files here' }),
+      expect.objectContaining({
+        files: [voiceFile],
+        message: 'list the files here',
+        metadata: { transcribedVoiceFileIds: [voiceFile.id] },
+      }),
     );
   });
 

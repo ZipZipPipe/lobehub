@@ -26,6 +26,8 @@ const chatGPTChatModels: AIChatModelCard[] = openaiChatModels
   .filter(({ id }) => CHATGPT_MODEL_IDS.has(id))
   .map(({ isOfficial: _isOfficial, pricing: _pricing, ...model }) => ({
     ...model,
+    // Subscription authentication does not use the Platform audio adapter.
+    ...(model.abilities?.audio && { abilities: { ...model.abilities, audio: false } }),
     contextWindowTokens: 272_000,
     settings: {
       ...model.settings,

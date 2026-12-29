@@ -492,6 +492,14 @@ describe('vendor provider cards', () => {
 });
 
 describe('recent direct-provider models', () => {
+  it('advertises native Astra audio only on the OpenAI Platform route', () => {
+    const audio = (provider: string) =>
+      LOBE_DEFAULT_MODEL_LIST.find((m) => m.providerId === provider && m.id === 'gpt-6.3-astra')
+        ?.abilities?.audio;
+    expect(audio('openai')).toBe(true);
+    expect(audio('chatgpt')).toBeFalsy();
+  });
+
   it.each([
     {
       cutoff: '2026-05',

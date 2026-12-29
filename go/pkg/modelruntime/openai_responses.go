@@ -68,6 +68,7 @@ func (c *conversion) openAIResponses(runtime openAIRuntime, payload, plan *js.Ob
 			}
 		}
 	}
+	runtime.supportsAudio = runtime.responsesAudio != nil && runtime.responsesAudio(logical)
 	input, err := c.responsesInput(runtime, upstream, messages, mode, anchored)
 	if err != nil {
 		return nil, err
@@ -338,7 +339,23 @@ func (c *conversion) responsesPart(runtime openAIRuntime, part *js.Object, assis
 	case assistant:
 		return nil, nil
 	case kind == "audio_url":
-		return nil, badInput("OpenAI raw audio input requires the Chat Completions API")
+		if !runtime.supportsAudio {
+			return nil, badInput("OpenAI raw audio input requires the Chat Completions API")
+		}
+		converted, err := c.inputAudio(runtime, part)
+		if err != nil || converted == nil {
+			return nil, err
+		}
+		audio := js.AsObject(converted.Get("input_audio"))
+		if audio == nil {
+			return nil, nil
+		}
+		mime := "audio/mpeg"
+		if audio.Get("format") == "wav" {
+			mime = "audio/wav"
+		}
+		uri := "data:" + mime + ";base64," + js.AsString(audio.Get("data"))
+		return js.Obj("audio_url", uri, "type", "input_audio"), nil
 	}
 	converted, err := c.completionPart(runtime, part)
 	if err != nil {

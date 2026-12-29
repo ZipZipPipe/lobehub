@@ -14,7 +14,11 @@ import {
 } from '@/store/serverConfig/store';
 import { useUserStore } from '@/store/user';
 
-import { canSendVoiceMessage, useCanSendVoiceMessage } from './voiceMessageCapability';
+import {
+  canSendVoiceMessage,
+  isVoiceMessageTranscribed,
+  useCanSendVoiceMessage,
+} from './voiceMessageCapability';
 
 vi.mock('@/features/ResourcePermission/useAgentManagementAccess', () => ({
   useAgentManagementAccess: () => ({ canManageAgent: false, isAccessLoading: false }),
@@ -223,11 +227,38 @@ describe('heterogeneous agents', () => {
     setEnabledProviders([openaiProvider]);
 
     setAgent(false);
-    setAsr({ model: 'whisper-1', provider: 'openai' });
-    expect(canSendVoiceMessage({ agentId })).toBe(false);
+    const asr = { id: 'whisper-1', type: 'asr', providerId: 'openai' } as const;
+    setAsr({ model: asr.id, provider: asr.providerId });
+    expect(isVoiceMessageTranscribed({ agentId })).toBe(false);
+    useAiInfraStore.setState({ enabledAiModels: [textModel, asr] as any });
+    expect(canSendVoiceMessage({ agentId })).toBe(true);
+    expect(isVoiceMessageTranscribed({ agentId })).toBe(true);
+    useAiInfraStore.setState({
+      enabledAiModels: [{ ...textModel, abilities: { audio: true } }, asr] as any,
+    });
+    expect(isVoiceMessageTranscribed({ agentId })).toBe(false);
 
     setAgent(true);
     expect(canSendVoiceMessage({ agentId })).toBe(true);
+  });
+
+  it('uses ASR before the media tool and reacts to a disabled ASR selection', () => {
+    setAgent(false);
+    setEnabledProviders([openaiProvider]);
+    useAiInfraStore.setState({
+      enabledAiModels: [
+        textModel,
+        { id: 'gpt-transcribe', type: 'asr', providerId: 'openai' },
+      ] as any,
+    });
+    setAsr({ model: 'gpt-transcribe', provider: 'openai' });
+    const { result } = renderHook(() => useCanSendVoiceMessage({ agentId }), {
+      wrapper: ServerConfigWrapper,
+    });
+    expect(result.current).toBe(true);
+    act(() => setAsr({ model: '', provider: '' }));
+    expect(isVoiceMessageTranscribed({ agentId })).toBe(false);
+    expect(result.current).toBe(false);
   });
 
   it('uses the default STT model only when its provider is enabled', () => {

@@ -216,6 +216,8 @@ export interface OpenAICompatibleFactoryOptions<T extends Record<string, any> = 
   promptCacheKeyModels?: Array<string | RegExp>;
   provider: string;
   responses?: {
+    /** Models accepting embedded audio through Responses instead of Chat Completions. */
+    supportsAudioInput?: (model: string) => boolean;
     handlePayload?: (
       payload: ChatStreamPayload,
       options: ConstructorOptions<T>,

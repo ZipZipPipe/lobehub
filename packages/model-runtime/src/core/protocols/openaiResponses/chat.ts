@@ -87,6 +87,7 @@ export const chatViaResponses = async (
     provider: runtime.id,
     reasoningSignatureScope,
     strictToolPairing: true,
+    supportsAudioInput: factory.responses?.supportsAudioInput?.(usageModel),
     ...(toolAnchoringMode &&
       anchored && { toolAnchors: { byMessageIndex: anchored, mode: toolAnchoringMode } }),
   });

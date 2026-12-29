@@ -160,6 +160,35 @@ export interface UserMessageContentPart {
   };
 }
 
+// Image generation stores completed assets in generations, unlike other tools.
+// Only use file proxy URLs emitted by the built-in tool, never links parsed from arbitrary text.
+const generatedImages = (message: any): { url: string }[] => {
+  const state = message.pluginState;
+  if (
+    message.role !== 'tool' ||
+    message.plugin?.identifier !== 'lobe-image-generation' ||
+    message.plugin.apiName !== 'generateImage' ||
+    !Array.isArray(state?.generations) ||
+    state.images?.length
+  )
+    return [];
+
+  const images: { url: string }[] = [];
+  for (const generation of state.generations) {
+    const asset = generation?.asset;
+    if (
+      generation?.status !== 'success' ||
+      asset?.type !== 'image' ||
+      typeof asset.url !== 'string'
+    )
+      continue;
+    if (!/^https?:\/\/[^/?#@]+\/f\/file_[\w-]+$/.test(asset.url)) continue;
+    if (!images.some((image) => image.url === asset.url)) images.push({ url: asset.url });
+    if (images.length === 4) break;
+  }
+  return images;
+};
+
 /**
  * Message Content Processor
  * Responsible for handling content format conversion of user and assistant messages
@@ -185,6 +214,17 @@ export class MessageContentProcessor extends BaseProcessor {
     let userMessagesProcessed = 0;
     let assistantMessagesProcessed = 0;
     let toolMessagesProcessed = 0;
+
+    // Bound history replay to the newest usable batch. Keep older results as links.
+    if (this.config.isCanUseVision?.(this.config.model, this.config.provider)) {
+      for (let i = clonedContext.messages.length - 1; i >= 0; i--) {
+        const message = clonedContext.messages[i];
+        const images = generatedImages(message);
+        if (!images.length) continue;
+        clonedContext.messages[i] = { ...message, pluginState: { ...message.pluginState, images } };
+        break;
+      }
+    }
 
     // Process the content of each message
     for (let i = 0; i < clonedContext.messages.length; i++) {
@@ -240,6 +280,17 @@ export class MessageContentProcessor extends BaseProcessor {
    * Process user message content
    */
   private async processUserMessage(message: any): Promise<any> {
+    // A transcribed recording stays playable in the UI. Its text already represents
+    // the voice turn, so do not advertise the recording a second time to analyzeMedia.
+    const transcribedIds = message.metadata?.transcribedVoiceFileIds;
+    if (Array.isArray(transcribedIds) && message.content && Array.isArray(message.audioList)) {
+      message = {
+        ...message,
+        audioList: message.audioList.filter(
+          (item: ChatAudioItem) => !transcribedIds.includes(item.id),
+        ),
+      };
+    }
     // Check if images, videos or files need processing
     const hasImages = message.imageList && message.imageList.length > 0;
     const hasVideos = message.videoList && message.videoList.length > 0;

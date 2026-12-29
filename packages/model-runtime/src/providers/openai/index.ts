@@ -24,6 +24,8 @@ export interface OpenAIModelCard {
   id: string;
 }
 
+const supportsResponsesAudio = (model: string) => model === 'gpt-6.3-astra';
+
 const hasAudioInput = (payload: ChatStreamPayload) =>
   payload.messages.some(
     (message) =>
@@ -41,7 +43,10 @@ export const params = {
       const { enabledSearch, model, ...rest } = payload;
       const containsAudioInput = hasAudioInput(payload);
 
-      if (!containsAudioInput && (isResponsesAPIModel(model) || enabledSearch)) {
+      if (
+        supportsResponsesAudio(model) ||
+        (!containsAudioInput && (isResponsesAPIModel(model) || enabledSearch))
+      ) {
         return { ...rest, apiMode: 'responses', enabledSearch, model } as ChatStreamPayload;
       }
 
@@ -100,6 +105,7 @@ export const params = {
   },
   provider: ModelProvider.OpenAI,
   responses: {
+    supportsAudioInput: supportsResponsesAudio,
     handlePayload: (payload) => {
       const { enabledSearch, model, tools, verbosity, ...rest } = payload;
 

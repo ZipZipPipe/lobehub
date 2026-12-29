@@ -324,6 +324,7 @@ describe('AiAgentService.execAgent - hetero runs keep the composer-authored user
         xml: '<p>Selected page paragraph</p>',
       },
     ],
+    transcribedVoiceFileIds: ['file_voice'],
   } satisfies Required<ComposerUserMessageMetadata>;
 
   it('persists every composer-authored field and the rich text on the user message', async () => {

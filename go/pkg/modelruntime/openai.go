@@ -32,6 +32,7 @@ type openAIRuntime struct {
 	useResponsesModels []string
 	forceImageBase64   bool
 	supportsAudio      bool
+	responsesAudio     func(string) bool
 	// cacheKeyPrefix adds a prompt_cache_key for models beyond OpenAI's own.
 	cacheKeyPrefix string
 	// responses is responses.handlePayload.

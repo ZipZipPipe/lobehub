@@ -14,7 +14,7 @@ import (
 
 var openAI = openAIRuntime{
 	baseURL: "https://api.openai.com/v1", window: "openai", supportsAudio: true,
-	payload: openAIPayload, responses: openAIResponsesPayload,
+	payload: openAIPayload, responses: openAIResponsesPayload, responsesAudio: supportsResponsesAudio,
 	responsesAnchoring: func(c *conversion, base, model string) string {
 		return c.responsesAnchoringFor(base, model, "OPENAI_RESPONSES_TOOL_ANCHORING")
 	},
@@ -64,11 +64,15 @@ func appendTools(tools any, extra ...any) any {
 	return append(slices.Clone(list), extra...)
 }
 
+func supportsResponsesAudio(model string) bool {
+	return model == "gpt-6.3-astra"
+}
+
 func openAIPayload(c *conversion, payload *js.Object) (*js.Object, error) {
 	model, search := js.AsString(payload.Get("model")), payload.Get("enabledSearch")
 	audio := hasAudio(payload)
 	body := payload.Without("enabledSearch", "model")
-	if !audio && (isResponsesModel(model) || js.Truthy(search)) {
+	if supportsResponsesAudio(model) || (!audio && (isResponsesModel(model) || js.Truthy(search))) {
 		return body.Set("apiMode", "responses"), nil
 	}
 	if isOpenAIReasoningModel(model) {

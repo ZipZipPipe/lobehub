@@ -39,6 +39,7 @@ export interface UploadedTurn {
   editorData?: Record<string, any>;
   files: UploadFileItem[];
   message: string;
+  metadata?: SendMessageParams['metadata'];
   pageSelections?: PageSelection[];
 }
 
@@ -50,7 +51,7 @@ export interface UploadedTurn {
  */
 export const sendUploadedTurn = (
   sendMessage: SendMessage,
-  { contextSelections, editorData, files, message, pageSelections }: UploadedTurn,
+  { contextSelections, editorData, files, message, metadata, pageSelections }: UploadedTurn,
   options: Pick<SendVoiceMessageOptions, 'context' | 'optimisticUserMessageId' | 'signal'> & {
     prepared?: DraftGitSendResult;
   } = {},
@@ -66,6 +67,7 @@ export const sendUploadedTurn = (
       ...(editorData ? { editorData } : {}),
       files,
       message,
+      ...(metadata && { metadata }),
       onMessageAccepted: () => {
         accepted = true;
         resolve();
@@ -122,7 +124,11 @@ export const sendVoiceMessage = async (
 
   return sendUploadedTurn(
     sendMessage,
-    { files: [file], message },
+    {
+      files: [file],
+      message,
+      ...(transcribe && { metadata: { transcribedVoiceFileIds: [file.id] } }),
+    },
     { context, optimisticUserMessageId, prepared, signal },
   );
 };

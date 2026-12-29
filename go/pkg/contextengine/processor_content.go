@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,10 +30,45 @@ func (e *engine) can(name string, fallback bool) bool {
 	return fallback
 }
 
+var generatedFileURL = regexp.MustCompile(`^https?://[^/?#@]+/f/file_[\w-]+$`)
+
+// generatedImages only reads structured, successful results from the built-in tool.
+func generatedImages(message object) []any {
+	plugin, state := obj(message.Get("plugin")), obj(message.Get("pluginState"))
+	if role(message) != "tool" || plugin.Get("identifier") != "lobe-image-generation" || plugin.Get("apiName") != "generateImage" || len(list(state.Get("images"))) > 0 {
+		return nil
+	}
+	var images []any
+	seen := make(map[string]bool)
+	for _, item := range list(state.Get("generations")) {
+		generation := obj(item)
+		asset := obj(generation.Get("asset"))
+		url := js.AsString(asset.Get("url"))
+		if generation.Get("status") != "success" || asset.Get("type") != "image" || !generatedFileURL.MatchString(url) || seen[url] {
+			continue
+		}
+		images = append(images, js.Obj("url", url))
+		seen[url] = true
+		if len(images) == 4 {
+			break
+		}
+	}
+	return images
+}
+
 // messageContents is MessageContentProcessor: it turns attachments into
 // content parts.
 func (e *engine) messageContents(s *state) *state {
 	s = s.clone()
+	if e.can("isCanUseVision", true) {
+		for i := len(s.messages) - 1; i >= 0; i-- {
+			message := obj(s.messages[i])
+			if images := generatedImages(message); len(images) > 0 {
+				s.messages[i] = message.With("pluginState", obj(message.Get("pluginState")).With("images", images))
+				break
+			}
+		}
+	}
 	counts := map[string]int{}
 	total := 0
 	for i, item := range s.messages {
@@ -157,6 +193,10 @@ func imageParts(images []any) ([]any, error) {
 func (e *engine) userContent(message object) (object, error) {
 	content := message.Get("content")
 	images, videos, audios, files := list(message.Get("imageList")), list(message.Get("videoList")), list(message.Get("audioList")), list(message.Get("fileList"))
+	if ids := list(obj(message.Get("metadata")).Get("transcribedVoiceFileIds")); len(ids) > 0 && js.Truthy(content) && audios != nil {
+		audios = slices.DeleteFunc(slices.Clone(audios), func(item any) bool { return slices.Contains(ids, obj(item).Get("id")) })
+		message = message.With("audioList", audios)
+	}
 	vision, video, audio := e.can("isCanUseVision", true), e.can("isCanUseVideo", false), e.can("isCanUseAudio", false)
 	inline := partsOfType(content, "image_url")
 	hasMedia := len(images)+len(videos)+len(audios)+len(files) > 0

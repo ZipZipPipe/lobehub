@@ -250,7 +250,15 @@ export const convertOpenAIResponseInputs = async (
                   };
                 }
                 if (c.type === 'audio_url') {
-                  throw new TypeError('OpenAI raw audio input requires the Chat Completions API');
+                  if (!options?.supportsAudioInput) {
+                    throw new TypeError('OpenAI raw audio input requires the Chat Completions API');
+                  }
+                  // Reuse the bounded, SSRF-safe download and byte-level WAV/MP3 validation.
+                  const audio = await convertMessageContent(c, options);
+                  if (audio.type !== 'input_audio') throw new TypeError('Expected input_audio');
+                  const { data, format } = audio.input_audio;
+                  const mime = format === 'wav' ? 'audio/wav' : 'audio/mpeg';
+                  return { audio_url: `data:${mime};base64,${data}`, type: 'input_audio' };
                 }
                 const image = await convertMessageContent(
                   c as OpenAI.ChatCompletionContentPart,

@@ -566,6 +566,21 @@ let listed = 0;
 const list = ({ payload, options = {}, route, assets = {}, env = MODULE_ENV, ...more }: Record<string, unknown>) =>
   process.stdout.write(JSON.stringify({ v: 1, name: `${api}-${listed}`, op: 'op_synthetic', seq: listed++, step: 0, call: 1, kind: 'turn', payload, options, route, assets, env, ...more }) + '\n');
 
+/** Native Responses audio vs the legacy Chat Completions representation. */
+if (api === 'voice') {
+  for (const model of ['gpt-6.3-astra', 'gpt-4o-audio-preview']) {
+    for (const url of ['data:audio/wav;base64,UklGRjAwMDBXQVZFZm10IA==', 'data:audio/mpeg;base64,SUQzAA==']) {
+      const content = [{ text: 'Listen', type: 'text' }, { audio_url: { url }, type: 'audio_url' }];
+      list({
+        env: { ...MODULE_ENV, OPENAI_RESPONSES_TOOL_ANCHORING: null },
+        payload: { messages: [{ content, role: 'user' }], model },
+        route: { apiType: 'openai', options: {}, provider: 'openai' },
+      });
+    }
+  }
+  process.exit(0);
+}
+
 /** What of its earlier reasoning a model gets back, by the user's choice. */
 if (api === 'thinking') {
   const turn = (message: Record<string, unknown>) => [{ content: 'Hi', role: 'user' }, { role: 'assistant', ...message }];

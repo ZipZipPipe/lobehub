@@ -299,6 +299,34 @@ describe('LobeOpenAI', () => {
   });
 
   describe('chatCompletion.handlePayload', () => {
+    it.each([
+      ['wav', 'UklGRjAwMDBXQVZFZm10IA=='],
+      ['mpeg', 'SUQzAA=='],
+    ])('sends GPT-6.3 Astra %s voice and images via Responses', async (mime, data) => {
+      const url = `data:audio/${mime};base64,${data}`;
+      const image = 'data:image/png;base64,abcd';
+      await instance.chat({
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: 'Listen' },
+              { type: 'audio_url', audio_url: { url } },
+              { type: 'image_url', image_url: { url: image } },
+            ],
+          },
+        ],
+        model: 'gpt-6.3-astra',
+      });
+      expect(instance.client.chat.completions.create).not.toHaveBeenCalled();
+      expect(instance.client.responses.create).toHaveBeenCalledTimes(1);
+      expect((instance.client.responses.create as Mock).mock.calls[0][0].input[0].content).toEqual([
+        { type: 'input_text', text: 'Listen' },
+        { audio_url: url, type: 'input_audio' },
+        { image_url: image, type: 'input_image' },
+      ]);
+    });
+
     it('should force raw audio input through Chat Completions and send input_audio', async () => {
       const wavBase64 = 'UklGRjAwMDBXQVZFZm10IA==';
 
