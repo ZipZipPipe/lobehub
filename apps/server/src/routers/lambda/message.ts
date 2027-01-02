@@ -25,6 +25,7 @@ import {
   CompressionRepository,
 } from '@/database/repositories/compression';
 import { TopicDoctorRepo } from '@/database/repositories/topicDoctor';
+import { servesGo } from '@/database/utils/agentEngine';
 import { publicProcedure, router } from '@/libs/trpc/lambda';
 import { serverDatabase } from '@/libs/trpc/lambda/middleware';
 import { assertCurrentToolDispatch } from '@/server/services/contextReplay/toolDispatch';
@@ -42,7 +43,7 @@ import {
 } from './_helpers/conversationResourceGuard';
 import { getMessagesPageSizeSchema } from './_helpers/getMessagesPageSize';
 import { guestRunMessageModel, guestRunMessages } from './_helpers/guestRunReader';
-import { assertLegacyMessageTargets, readGoTopics } from './_helpers/legacyTurnGuard';
+import { assertLegacyMessageTargets, assertUnheld, readGoTopics } from './_helpers/legacyTurnGuard';
 import {
   assertCanViewMessageFilters,
   filterViewableMessageRows,
@@ -224,11 +225,7 @@ export const messageRouter = router({
       // above is a no-op in personal mode, where every share lives).
       await assertLegacyMessageTargets(
         guardCtx(ctx),
-        operations.flatMap((op) =>
-          op.type === 'createMessage' && op.message.topicId
-            ? [{ agentId: op.message.agentId, topicId: op.message.topicId }]
-            : [],
-        ),
+        operations.flatMap((op) => (op.type === 'createMessage' ? [op.message] : [])),
       );
 
       return ctx.messageService.batchMutate(operations);
@@ -342,7 +339,7 @@ export const messageRouter = router({
         return await ctx.messageService.createCompressionGroup(topicId, messageIds, {
           agentId,
           groupId,
-          requireIdleBranch: !!goTopic,
+          requireIdleBranch: !!goTopic && servesGo(),
           sourceGroupIds,
           threadId,
           topicId,
@@ -373,7 +370,12 @@ export const messageRouter = router({
         // Visitor topics carry the creator's userId, so ownership alone would
         // let the creator write into a visitor's private transcript.
         await assertLegacyMessageTargets(guardCtx(ctx), [
-          { agentId: resolved.agentId, topicId: input.topicId },
+          {
+            agentId: resolved.agentId,
+            role: input.role,
+            threadId: input.threadId,
+            topicId: input.topicId,
+          },
         ]);
       }
 
@@ -601,9 +603,9 @@ export const messageRouter = router({
         // no messages for workspace topics.
         const shareWorkspaceId = share.workspaceId ?? undefined;
         // Legacy `share.topicId` (chat share) is a creator topic. Agent-share
-        // visitor topics have their own router (`shareChat.ts`), and this
-        // path is only entered when a creator publishes their own conversation
-        // via the classic share link — so we do NOT opt into visitor scope.
+        // visitor topics are never read through here, and this path is only
+        // entered when a creator publishes their own conversation via the
+        // classic share link — so we do NOT opt into visitor scope.
         const messageModel = new MessageModel(ctx.serverDB, share.ownerId, shareWorkspaceId);
         const fileService = new FileService(ctx.serverDB, share.ownerId, shareWorkspaceId);
 
@@ -982,6 +984,7 @@ export const messageRouter = router({
       const { id, value, agentId, ...options } = input;
       await assertCanUseMessageTargets(guardCtx(ctx), [id]);
       await assertCreatorMessageTargets(guardCtx(ctx), [id]);
+      if (value.intervention) await assertUnheld(guardCtx(ctx), id);
       const resolved = await resolveContext(
         { agentId, ...options },
         ctx.serverDB,

@@ -53,6 +53,7 @@ const styles = stylex.create({
     transitionTimingFunction: 'ease-out',
   },
   overlayHidden: { opacity: 0 },
+  pendingImage: { visibility: 'hidden' },
 });
 
 interface ImageItemProps {
@@ -61,6 +62,7 @@ interface ImageItemProps {
   className?: string;
   editable?: boolean;
   height?: number;
+  hidePendingImage?: boolean;
   loading?: boolean;
   onClick?: () => void;
   /** The picture failed to load, such as when its signed URL expired. */
@@ -94,6 +96,7 @@ const ImageItem = memo<ImageItemProps>(
     ratio,
     width,
     height,
+    hidePendingImage,
     thumbhash,
     uploadFailed,
     uploadProgress,
@@ -182,6 +185,11 @@ const ImageItem = memo<ImageItemProps>(
           )
         }
         classNames={{
+          // Keep the progress ring visible without exposing the broken-image icon and prompt.
+          image:
+            hidePendingImage && !editable && !src
+              ? stylex.props(styles.pendingImage).className
+              : undefined,
           wrapper: sx(styles.image, editable && styles.editableImage, className).className,
         }}
         onLoad={() => setLoadedSrc(src)}

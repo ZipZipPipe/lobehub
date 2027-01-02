@@ -1,3 +1,10 @@
+import {
+  HETERO_ANTIGRAVITY_LOCAL_PROXY_RUNTIME,
+  HETERO_BRAIN_EGRESS_PROXY_RUNTIME,
+  HETERO_BRAIN_LOCAL_PROXY_RUNTIME,
+  HETERO_CODEX_LOCAL_PROXY_RUNTIME,
+} from './agentRuntime';
+
 /**
  * Provider credentials a server installs on a connected device so the
  * heterogeneous agents there (Claude Code, Codex, Antigravity) run with them
@@ -72,12 +79,32 @@ export interface AgentRunChatGPTTokensSecret {
   type: 'chatgpt-auth-tokens';
 }
 
+/** Protocols supported by an account-scoped egress proxy on a per-run loopback proxy. */
+export type AgentRunLocalProxyEgressProtocol = 'http' | 'https' | 'socks5' | 'socks5h';
+
+/**
+ * Dedicated outbound proxy (e.g. a static ISP proxy) that the Brain's per-run
+ * loopback credential proxy tunnels upstream provider traffic through, keeping
+ * per-account IP isolation independent of the Brain host's default egress IP.
+ *
+ * Only a client advertising `HETERO_BRAIN_EGRESS_PROXY_RUNTIME` may receive a
+ * credential carrying `egressProxy`.
+ */
+export interface AgentRunLocalProxyEgress {
+  host: string;
+  password?: string;
+  port: number;
+  protocol: AgentRunLocalProxyEgressProtocol;
+  username?: string;
+}
+
 /**
  * A Claude Code OAuth token kept in `lh connect`'s memory only and injected by
  * an ephemeral per-run `127.0.0.1` loopback proxy. The spawned CLI receives a
  * random per-run bearer token (`ANTHROPIC_AUTH_TOKEN` + `ANTHROPIC_BASE_URL`)
  * and never sees the real OAuth token in its environment or on disk, while
- * upstream traffic still leaves directly from the device's own egress IP.
+ * upstream traffic leaves directly from the device's own egress IP (or through
+ * `egressProxy` when assigned).
  *
  * Only a client advertising `HETERO_BRAIN_LOCAL_PROXY_RUNTIME` may receive
  * this secret; an older client rejects it as an unknown secret type.
@@ -90,6 +117,8 @@ export interface AgentRunClaudeOAuthLocalProxySecret {
    * the OAuth token when omitted.
    */
   accountKey?: string;
+  /** Optional dedicated outbound proxy for upstream Anthropic requests. */
+  egressProxy?: AgentRunLocalProxyEgress;
   /** ISO date; once it passes the device refuses the run and stops proxying. */
   expiresAt: string;
   /** Maximum concurrent upstream `/v1/messages` calls per account on this Brain (defaults to 2). */
@@ -108,6 +137,59 @@ export interface AgentRunClaudeOAuthLocalProxySecret {
 
 export type AgentRunCredentialSecret =
   AgentRunAnthropicRelaySecret | AgentRunClaudeOAuthLocalProxySecret | AgentRunClaudeOAuthSecret;
+
+/**
+ * A ChatGPT (Codex) access token kept in `lh connect`'s memory only and
+ * injected by an ephemeral per-run `127.0.0.1` loopback proxy in front of the
+ * ChatGPT Codex backend. Codex runs against the proxy as an `openai-relay`
+ * provider with a random per-run bearer token, so neither the access token nor
+ * a refresh token ever reaches its environment, `CODEX_HOME` or disk, while
+ * upstream traffic leaves directly from the device's own egress IP.
+ *
+ * Only a client advertising `HETERO_CODEX_LOCAL_PROXY_RUNTIME` may receive it.
+ */
+export interface AgentRunCodexChatGPTLocalProxySecret {
+  /** `chatgpt_account_id` the token was issued for, sent upstream as `chatgpt-account-id`. */
+  accountId: string;
+  /** Shared concurrency / telemetry key, e.g. the coding-plan `purchaseId`. */
+  accountKey?: string;
+  /** Optional dedicated outbound proxy for upstream ChatGPT Codex requests. */
+  egressProxy?: AgentRunLocalProxyEgress;
+  /** ISO date; once it passes the device refuses the run and stops proxying. */
+  expiresAt: string;
+  /** Maximum concurrent upstream `/responses` calls per account on this device (defaults to 2). */
+  maxConcurrency?: number;
+  token: string;
+  type: 'codex-chatgpt-local-proxy';
+  /** Optional upstream override (defaults to `https://chatgpt.com/backend-api/codex`). */
+  upstreamBaseUrl?: string;
+}
+
+/**
+ * An Antigravity (Google OAuth) access token kept in `lh connect`'s memory only
+ * and injected by an ephemeral per-run `127.0.0.1` loopback proxy in front of
+ * Cloud Code. `agy` runs in an isolated `--gemini-dir` holding a placeholder
+ * login whose access token is the per-run bearer token, with `CLOUD_CODE_URL`
+ * pointed at the proxy, so the real token never reaches its environment or disk.
+ *
+ * Only a client advertising `HETERO_ANTIGRAVITY_LOCAL_PROXY_RUNTIME` may receive it.
+ */
+export interface AgentRunAntigravityOAuthLocalProxySecret {
+  /** Shared concurrency / telemetry key, e.g. the coding-plan `purchaseId`. */
+  accountKey?: string;
+  /** Optional dedicated outbound proxy for upstream Cloud Code requests. */
+  egressProxy?: AgentRunLocalProxyEgress;
+  /** Google account email the placeholder login shows (`id_token_email`). */
+  email?: string;
+  /** ISO date; once it passes the device refuses the run and stops proxying. */
+  expiresAt: string;
+  /** Maximum concurrent upstream generate calls per account on this device (defaults to 2). */
+  maxConcurrency?: number;
+  token: string;
+  type: 'antigravity-oauth-local-proxy';
+  /** Optional upstream override (defaults to `https://daily-cloudcode-pa.googleapis.com`). */
+  upstreamBaseUrl?: string;
+}
 
 /**
  * An OpenAI Responses-compatible relay for one Codex run: the CLI sends its
@@ -151,8 +233,79 @@ export interface AgentRunGeminiRelaySecret {
  */
 export type AgentRunCredential =
   | { provider: 'claude-code'; secret: AgentRunCredentialSecret }
-  | { provider: 'codex'; secret: AgentRunChatGPTTokensSecret | AgentRunOpenAIRelaySecret }
-  | { provider: 'antigravity'; secret: AgentRunGeminiRelaySecret };
+  | {
+      provider: 'codex';
+      secret:
+        | AgentRunChatGPTTokensSecret
+        | AgentRunCodexChatGPTLocalProxySecret
+        | AgentRunOpenAIRelaySecret;
+    }
+  | {
+      provider: 'antigravity';
+      secret: AgentRunAntigravityOAuthLocalProxySecret | AgentRunGeminiRelaySecret;
+    };
+
+/** Run secret types that `lh connect` serves through a per-run loopback credential proxy. */
+export type AgentRunLocalProxySecretType =
+  'antigravity-oauth-local-proxy' | 'claude-oauth-local-proxy' | 'codex-chatgpt-local-proxy';
+
+/**
+ * The device capability a client must advertise before it may receive `credential`, when that
+ * credential is served through a loopback proxy; `undefined` for any other credential.
+ */
+export const localProxyRuntimeOf = (
+  credential: AgentRunCredential | undefined,
+): string | undefined => {
+  switch (credential?.secret.type) {
+    case 'claude-oauth-local-proxy': {
+      return HETERO_BRAIN_LOCAL_PROXY_RUNTIME;
+    }
+    case 'codex-chatgpt-local-proxy': {
+      return HETERO_CODEX_LOCAL_PROXY_RUNTIME;
+    }
+    case 'antigravity-oauth-local-proxy': {
+      return HETERO_ANTIGRAVITY_LOCAL_PROXY_RUNTIME;
+    }
+    default: {
+      return undefined;
+    }
+  }
+};
+
+/**
+ * Every device capability a client must advertise before receiving `credential`:
+ * the provider's loopback proxy runtime, plus `HETERO_BRAIN_EGRESS_PROXY_RUNTIME`
+ * when the credential specifies an account-scoped `egressProxy`.
+ */
+export const requiredLocalProxyRuntimesOf = (
+  credential: AgentRunCredential | undefined,
+): string[] => {
+  const base = localProxyRuntimeOf(credential);
+  if (!base || !credential) return [];
+  const hasEgressProxy =
+    'egressProxy' in credential.secret && credential.secret.egressProxy !== undefined;
+  return hasEgressProxy ? [base, HETERO_BRAIN_EGRESS_PROXY_RUNTIME] : [base];
+};
+
+/**
+ * Whether `credential` keeps the account's real secret out of a run whose CLI keeps native shell
+ * access (Brain-Hand `device-exec`): a loopback proxy or a server relay. A raw token is refused.
+ */
+export const isShellSafeRunCredential = (credential: AgentRunCredential): boolean => {
+  switch (credential.secret.type) {
+    case 'anthropic-relay':
+    case 'antigravity-oauth-local-proxy':
+    case 'claude-oauth-local-proxy':
+    case 'codex-chatgpt-local-proxy':
+    case 'gemini-relay':
+    case 'openai-relay': {
+      return true;
+    }
+    default: {
+      return false;
+    }
+  }
+};
 
 export interface InstallAgentCredentialParams {
   provider: DeviceAgentCredentialProvider;

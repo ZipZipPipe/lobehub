@@ -15,10 +15,6 @@ vi.mock('@/services/aiAgent', () => ({
   },
 }));
 
-vi.mock('@/services/shareChat', () => ({
-  shareChatService: { getTopics: vi.fn(), interruptTask: vi.fn(), refreshGatewayToken: vi.fn() },
-}));
-
 vi.mock('@/services/message', () => ({
   messageService: { getMessages: vi.fn().mockResolvedValue([]) },
 }));
@@ -100,6 +96,9 @@ const reconnectAndCaptureSilentEnd = async (
         }
       : {},
     messagesMap: {},
+    operations: {},
+    operationsByContext: {},
+    queuedMessages: {},
     topicDataMap: {
       'agent_agent-1': { items: [{ id: 'topic-1', metadata: { runningOperation: MARKER } }] },
     },

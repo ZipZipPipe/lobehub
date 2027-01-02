@@ -21,6 +21,19 @@ message TurnScope {
   optional string parent_dispatch_id = 11;
   optional string group_id = 12;
   Visitor visitor = 13;
+  // Why this engine has the turn. Only logged.
+  EngineNote engine_note = 14;
+}
+
+// Groups the runs of both engines, to tell whether the rollout made anything
+// worse. See RunEngineNote in packages/types.
+message EngineNote {
+  // draw_hit, rollout or chosen.
+  string by = 1;
+  // The share that brought the topic: new-topics or existing-topics.
+  optional string share = 2;
+  // That share at the time of the draw, from 0 to 100.
+  optional double percent = 3;
 }
 
 message Visitor {
@@ -30,6 +43,11 @@ message Visitor {
   // visitor behind a fence on a cloud machine, which `deviceRun.visitorFence` of
   // the materials says: a worker that does not know it then runs nothing.
   bool can_use_device = 3;
+  // The agent that is shared, which need not be the one that runs. Both are only
+  // needed to judge sources, and a host that leaves that to Go sets them.
+  string agent_id = 4;
+  // Whether the visitor may read what the owner's memory says.
+  bool allow_read_memory = 5;
 }
 
 message TurnContext {
@@ -42,6 +60,30 @@ message TurnContext {
   // Context snapshots that only the previous engine's store holds, and those of
   // Go whose sources the host shortened, by assistant message ID.
   map<string, string> snapshots_json = 3;
+  // Go builds the first request by itself, from materials that were collected
+  // for this Start. first_messages_json is empty then, and snapshots_json has
+  // only what the store of the previous engine holds. Go need not ask the host
+  // again for what may have changed before that request.
+  bool fresh = 4;
+  // Settled for the whole turn. Without it the host judges the sources.
+  SourceCheck source_check = 5;
+}
+
+// Who finds out before each model request which sources of the context the turn
+// may still read.
+message SourceCheck {
+  By by = 1;
+  // The agent whose documents the conversation has, which need not be the one
+  // that runs. Empty when it has none: no document can be read then.
+  string agent_id = 2;
+
+  enum By {
+    BY_UNSPECIFIED = 0;
+    // The host. Go finds it out as well, and only logs where they differ.
+    BY_HOST_COMPARED = 1;
+    // Go, from the database. It asks the host nothing about sources.
+    BY_ENGINE = 2;
+  }
 }
 
 message Toolset {
@@ -95,7 +137,8 @@ message ModelRoute {
   string api_type = 3;
   // base URL, default headers and adapter switches. No credentials.
   string options_json = 4;
-  // Model card: window, output limit, abilities, pricing.
+  // Model card: window, output limit, abilities, pricing. Compression goes by it,
+  // so it is about the model the user selected and has no discounts.
   string card_json = 5;
   Credential credential = 6;
   // The deployment pays. The call goes through its model gateway.
@@ -107,6 +150,10 @@ message ModelRoute {
   string channel_id = 11;
   // Only devices of the user reach the model. The host has one of them call it.
   Relay relay = 12;
+  // What a call of this route costs: the price of the model that runs, null when
+  // it has none. For a billed route the gateway says it again with each answer,
+  // and that counts. Unset by a host from before this field.
+  optional string pricing_json = 13;
 }
 
 message Relay {
@@ -125,6 +172,9 @@ message Compression {
   bool enabled = 1;
   // The cheaper model asked for a summary when the cache is cold.
   ModelRoute summary_route = 2;
+  // What the user selected for it, which the route can lead away from. Unset by a
+  // host from before this field.
+  string summary_model = 3;
 }
 
 message TurnLimits {
@@ -137,6 +187,9 @@ message TurnLimits {
   // Zero means none. A turn that still runs or waits then is stopped, and its
   // Finished says "timeout". Set for children only.
   int64 stop_ms = 5;
+  // Zero means no limit. Counts the calls to models that the usage of the turn
+  // reports. The last one gets no tools.
+  uint32 max_llm_calls = 6;
 }
 
 message TracePolicy {

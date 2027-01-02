@@ -185,6 +185,24 @@ describe('device.mintDeviceExecToken', () => {
     workspaceId: 'ws-1',
   };
 
+  it('keeps the old CLI ticket route compatible with legacy sandbox identity', async () => {
+    activeGrants.clear();
+    findOperation.mockClear();
+    activeGrants.set('public-of-b:member-a', 'user');
+    const legacy = cloudRun({
+      device_exec_operation_id: undefined,
+      device_exec_workspace_id: undefined,
+    });
+    await expect(legacy.mintDeviceExecToken({ deviceId: 'public-of-b' })).resolves.toMatchObject({
+      deviceId: 'public-of-b',
+    });
+    expect(findOperation).not.toHaveBeenCalled();
+    activeGrants.clear();
+    await expect(legacy.mintDeviceExecToken({ deviceId: 'public-of-b' })).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    });
+  });
+
   it.each(['operation', 'agent', 'channel'])(
     'mints a relay ticket for a sandbox run with an existing %s grant, not an ordinary user',
     async (scope) => {

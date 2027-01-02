@@ -662,7 +662,6 @@ export class StreamingExecutorActionImpl {
       agentConfig,
       toolsEngine,
     } = await deferClientSkillsTool(createdRun, {
-      agentId: groupId && subAgentId ? subAgentId : agentId,
       disableTools,
       messages,
       resumed: !!params.initialState,

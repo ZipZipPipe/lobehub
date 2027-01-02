@@ -5,12 +5,13 @@ import {
   type SendMessageGatewayHandoff,
 } from '@lobechat/types';
 
-import { topicUsesGo, usesGoHarness } from '@/helpers/agentHarness';
+import { usesGoHarness } from '@/helpers/agentHarness';
 import { getGatewayServerConfig } from '@/helpers/gatewayMode';
-import { hasGoEngine } from '@/helpers/topicHarness';
+import { hasGoEngine, isGoOperation } from '@/helpers/topicHarness';
 import { topicService } from '@/services/topic';
 import { getAgentStoreState } from '@/store/agent';
 import { topicSelectors } from '@/store/chat/selectors';
+import { operationSelectors } from '@/store/chat/slices/operation/selectors';
 import type { ChatStore } from '@/store/chat/store';
 
 import { pageConversationNeedsGateway } from '../pageConversation';
@@ -49,7 +50,6 @@ export function acceptsGatewayHandoff(
   );
 }
 
-/** Share visitors use their authorized mirror. Only the server may reveal their engine and endpoint. */
 export const shouldUseGateway = (
   get: () => ChatStore,
   context: ConversationContext,
@@ -57,7 +57,6 @@ export const shouldUseGateway = (
   agentId: string,
 ) =>
   go ||
-  !!context.agentShareId ||
   get().isGatewayModeEnabled(agentId, context.topicId) ||
   pageConversationNeedsGateway(context);
 
@@ -69,23 +68,33 @@ export const shouldUseGateway = (
  * server may start it on the previous engine, which its answer then says.
  *
  * @param executorId the agent that answers: another one when it is mentioned directly
+ * @param startsNoRun only a run brings a topic to Go: a message alone goes where the topic is
  */
 export const resolveSendHarness = (
   get: () => ChatStore,
   context: ConversationContext,
   executorId: string = context.agentId,
+  startsNoRun = false,
 ) => {
-  const { agentId, agentShareId, groupId, topicId } = context;
+  const { agentId, groupId, topicId } = context;
   const boundTopic: ChatTopic | undefined = topicId
     ? topicSelectors.getTopicById(topicId)(get())
     : undefined;
-  const bound = topicId
-    ? topicUsesGo(boundTopic)
-    : // Its own agent creates the topic, whoever answers in it.
-      !groupId && usesGoHarness(agentId, undefined, undefined);
   const go =
-    !agentShareId && bound && !runsExternalAgent(getAgentStoreState().agentMap[executorId]);
+    !(startsNoRun && boundTopic && boundTopic.metadata?.harness !== 'go-v1') &&
+    usesGoHarness({ agentId, executorId, groupId, topicId }, boundTopic);
   return { boundTopic, go };
+};
+
+/** Whether a send waits for a run of the Go engine, or for one in a topic that has it next. */
+export const waitsBehindGo = (get: () => ChatStore, context: ConversationContext) => {
+  if (!context.topicId) return false;
+  const running = operationSelectors.getRunningQueueBlockingOperationIds(context)(get());
+  return (
+    running.length > 0 &&
+    (resolveSendHarness(get, context).go ||
+      running.some((id) => isGoOperation(get().operations[id]?.metadata.serverOperationId)))
+  );
 };
 
 /**
@@ -94,11 +103,11 @@ export const resolveSendHarness = (
  */
 export const findUnlistedGoTopic = async (
   get: () => ChatStore,
-  { agentId, agentShareId, topicId }: ConversationContext,
+  { agentId, groupId, topicId }: ConversationContext,
 ): Promise<ChatTopic | undefined> => {
-  if (!topicId || agentShareId || !hasGoEngine(getGatewayServerConfig())) return;
+  if (!topicId || !hasGoEngine(getGatewayServerConfig())) return;
   if (topicSelectors.getTopicById(topicId)(get())) return;
   if (runsExternalAgent(getAgentStoreState().agentMap[agentId])) return;
   const topic = await topicService.getTopicDetail(topicId).catch(() => undefined);
-  return topic && topicUsesGo(topic) ? topic : undefined;
+  return topic && usesGoHarness({ agentId, groupId, topicId }, topic) ? topic : undefined;
 };

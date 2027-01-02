@@ -1,16 +1,8 @@
 import { BRANDING_NAME } from '@lobechat/business-const';
-import {
-  Alert,
-  Badge,
-  Button,
-  createStaticStyles,
-  Divider,
-  Flexbox,
-  Icon,
-  Input,
-  Text,
-} from '@lobehub/ui';
+import { Alert, Badge, Button, Divider, Flexbox, Icon, Input, Text } from '@lobehub/ui';
 import { Form, type FormInstance } from '@lobehub/ui/form';
+import { cssVar } from '@lobehub/ui/stylex/cssVar.stylex';
+import * as stylex from '@stylexjs/stylex';
 import { KeyRound, Mail } from 'lucide-react';
 import { type CSSProperties, type ReactElement, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -20,15 +12,12 @@ import InlineErrorText from '@/components/InlineErrorText';
 import AuthCard from '@/features/AuthCard';
 import AuthAgreement from '@/features/AuthShell/AuthAgreement';
 
+import { handleAuthInputMouseDown } from '../utils/handleAuthInputMouseDown';
 import { PASSKEY_PROVIDER, type PasskeyKind } from './usePasskeySignIn';
 
-const styles = createStaticStyles(({ css, cssVar }) => ({
-  inlineLink: css`
-    cursor: pointer;
-    color: ${cssVar.colorPrimary};
-    text-decoration: underline;
-  `,
-}));
+const styles = stylex.create({
+  inlineLink: { cursor: 'pointer', color: cssVar.colorPrimary, textDecoration: 'underline' },
+});
 
 export const EMAIL_REGEX = /^[^\s@]+@[^\s@][^\s.@]*\.[^\s@]+$/;
 export const USERNAME_REGEX = /^\w+$/;
@@ -62,6 +51,8 @@ export interface SignInEmailStepProps {
   continueWithAgreement: (continueAction: () => void) => void;
   disableEmailPassword?: boolean;
   disableSignUp?: boolean;
+  /** Resolved email shown when the card switches to the social-only hint */
+  email?: string;
   form: FormInstance<{ email: string }>;
   isSocialOnly: boolean;
   lastAuthProvider?: string | null;
@@ -92,6 +83,7 @@ export const SignInEmailStep = ({
   continueWithAgreement,
   disableEmailPassword,
   disableSignUp,
+  email,
   form,
   isSocialOnly,
   lastAuthProvider,
@@ -147,7 +139,10 @@ export const SignInEmailStep = ({
     );
 
   return (
-    <AuthCard title={t('signin.subtitle', { appName: BRANDING_NAME })}>
+    <AuthCard
+      subtitle={isSocialOnly && email ? email : undefined}
+      title={t('signin.subtitle', { appName: BRANDING_NAME })}
+    >
       {sessionExpired && (
         <Alert
           showIcon
@@ -227,33 +222,34 @@ export const SignInEmailStep = ({
         <Alert showIcon description={t('betterAuth.signin.ssoOnlyNoProviders')} type="warning" />
       )}
       {showEmailForm && (
-        <Form form={form} gap={0} layout="vertical">
-          <Form.Field
-            name="email"
-            style={{ gap: 0, paddingBlock: '0 24px' }}
-            validateOn="submit"
-            validate={(value: string) => {
-              if (!value) return t('betterAuth.errors.emailRequired');
-              const trimmedValue = value.trim();
-              if (EMAIL_REGEX.test(trimmedValue) || USERNAME_REGEX.test(trimmedValue)) return;
-              return t('betterAuth.errors.emailInvalid');
-            }}
-          >
-            <Input
-              autoComplete="username"
-              inputMode="email"
-              placeholder={t('betterAuth.signin.emailPlaceholder')}
-              prefix={<Icon icon={Mail} style={{ marginInline: 6 }} />}
-              ref={emailInputRef}
-              size="large"
-              style={{ padding: 6 }}
-            />
-          </Form.Field>
-          <AuthAgreement checked={agreementChecked} onChange={setAgreementChecked} />
-          <Button block htmlType="submit" loading={loading} size="large" variant="primary">
-            {t('betterAuth.signin.nextStep')}
-          </Button>
-        </Form>
+        <div onMouseDown={handleAuthInputMouseDown}>
+          <Form form={form} gap={0} layout="vertical">
+            <Form.Field
+              name="email"
+              style={{ gap: 0, paddingBlock: '0 24px' }}
+              validateOn="submit"
+              validate={(value: string) => {
+                if (!value) return t('betterAuth.errors.emailRequired');
+                const trimmedValue = value.trim();
+                if (EMAIL_REGEX.test(trimmedValue) || USERNAME_REGEX.test(trimmedValue)) return;
+                return t('betterAuth.errors.emailInvalid');
+              }}
+            >
+              <Input
+                autoComplete="username"
+                inputMode="email"
+                placeholder={t('betterAuth.signin.emailPlaceholder')}
+                prefix={<Icon icon={Mail} style={{ marginInline: 6 }} />}
+                ref={emailInputRef}
+                size="large"
+              />
+            </Form.Field>
+            <AuthAgreement checked={agreementChecked} onChange={setAgreementChecked} />
+            <Button block htmlType="submit" loading={loading} size="large" variant="primary">
+              {t('betterAuth.signin.nextStep')}
+            </Button>
+          </Form>
+        </div>
       )}
       {isSocialOnly && (
         <Alert
@@ -264,7 +260,7 @@ export const SignInEmailStep = ({
             <>
               {t('betterAuth.signin.socialOnlyHint')}{' '}
               <a
-                className={styles.inlineLink}
+                {...stylex.props(styles.inlineLink)}
                 role="button"
                 tabIndex={0}
                 onClick={onSetPassword}
@@ -287,7 +283,7 @@ export const SignInEmailStep = ({
       {isSocialOnly && (
         <Text align={'center'} fontSize={13} style={{ marginTop: 12 }} type={'secondary'}>
           <a
-            className={styles.inlineLink}
+            {...stylex.props(styles.inlineLink)}
             role="button"
             tabIndex={0}
             onClick={onResetEmail}
@@ -307,7 +303,7 @@ export const SignInEmailStep = ({
         <Text align={'center'} fontSize={13} style={{ marginTop: 16 }} type={'secondary'}>
           {t('betterAuth.signin.noAccount')}{' '}
           <a
-            className={styles.inlineLink}
+            {...stylex.props(styles.inlineLink)}
             role="button"
             tabIndex={0}
             onClick={onGoToSignup}

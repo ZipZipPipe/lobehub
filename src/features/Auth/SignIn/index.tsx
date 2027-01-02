@@ -80,6 +80,7 @@ const SignIn = () => {
         continueWithAgreement={continueWithAgreement}
         disableEmailPassword={disableEmailPassword}
         disableSignUp={disableSignUp}
+        email={email}
         form={form as any}
         isSocialOnly={isSocialOnly}
         lastAuthProvider={lastAuthProvider}

@@ -116,7 +116,7 @@ type encoder struct{ err error }
 func (e *encoder) json(raw json.RawMessage) []byte {
 	out, err := cleanJSON(raw)
 	if err != nil && e.err == nil {
-		e.err = fmt.Errorf("invalid JSON column: %w", err)
+		e.err = err
 	}
 	return out
 }
@@ -269,7 +269,8 @@ func (s *Store) OpenTools(ctx context.Context, t Turn, parent string, tools []Ne
 	if err != nil || rows == nil {
 		return err
 	}
-	return s.write(ctx, t, rowsOnly, func(q *db.Queries) error { return openTools(ctx, q, t, parent, rows) })
+	err = s.write(ctx, t, rowsOnly, func(q *db.Queries) error { return openTools(ctx, q, t, parent, rows) })
+	return longCallID(err, tools)
 }
 
 // FinishTool stores a tool result.

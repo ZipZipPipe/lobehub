@@ -8,7 +8,6 @@ import { type LobeRuntimeAI } from '../../core/BaseAI';
 import { pruneReasoningPayload } from '../../core/contextBuilders/openai';
 import { transformResponseAPIToStream } from '../../core/openaiCompatible';
 import { withAnthropicBeta } from '../../core/protocols/anthropicMessages/betaHeaders';
-import { withProviderEvents } from '../../core/protocols/anthropicMessages/providerEvents';
 import { AnthropicStream } from '../../core/protocols/anthropicMessages/stream';
 import {
   resolveDropMismatchedThinking,
@@ -19,6 +18,8 @@ import { convertOpenAIMessages } from '../../core/protocols/openaiChatCompletion
 import { OpenAIStream } from '../../core/protocols/openaiChatCompletions/stream';
 import { convertOpenAIResponseInputs } from '../../core/protocols/openaiResponses/inputs';
 import { OpenAIResponsesStream } from '../../core/protocols/openaiResponses/stream';
+import { convertChatCompletionToolToResponseTool } from '../../core/protocols/openaiResponses/tools';
+import { withProviderEvents } from '../../core/providerEvents';
 import { type ChatMethodOptions, type ChatStreamPayload } from '../../types';
 import { AgentRuntimeErrorType } from '../../types/error';
 import { AgentRuntimeError } from '../../utils/createError';
@@ -352,7 +353,7 @@ export class LobeGithubCopilotAI implements LobeRuntimeAI {
           strictToolPairing: true,
         });
 
-        const responseTools = tools?.map(this.convertChatCompletionToolToResponseTool);
+        const responseTools = tools?.map(convertChatCompletionToolToResponseTool);
         const responsePayload = {
           ...responseRest,
           ...(reasoning || reasoning_effort
@@ -376,9 +377,14 @@ export class LobeGithubCopilotAI implements LobeRuntimeAI {
           debugPayload(responsePayload);
         }
 
-        const response = await client.responses.create(responsePayload, {
+        const responsePromise = client.responses.create(responsePayload, {
           signal: options?.signal,
         });
+        const response = withProviderEvents(
+          await responsePromise,
+          await responsePromise.asResponse?.(),
+          options?.onProviderEvent,
+        );
 
         if (shouldStream) {
           const stream = response as any;
@@ -451,9 +457,14 @@ export class LobeGithubCopilotAI implements LobeRuntimeAI {
         debugPayload(chatCompletionPayload);
       }
 
-      let response = await client.chat.completions.create(chatCompletionPayload, {
+      const responsePromise = client.chat.completions.create(chatCompletionPayload, {
         signal: options?.signal,
       });
+      let response = withProviderEvents(
+        await responsePromise,
+        await responsePromise.asResponse?.(),
+        options?.onProviderEvent,
+      );
 
       if (shouldStream && debugParams.chatCompletion()) {
         const [prod, useForDebug] = (response as any).tee();
@@ -530,10 +541,6 @@ export class LobeGithubCopilotAI implements LobeRuntimeAI {
 
     return { ...payload, stream: true };
   }
-
-  private convertChatCompletionToolToResponseTool = (tool: any): OpenAI.Responses.Tool => {
-    return { type: tool.type, ...tool.function } as any;
-  };
 
   private async executeWithRetry<T>(
     fn: () => Promise<T>,

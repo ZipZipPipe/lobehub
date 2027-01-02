@@ -1,4 +1,5 @@
 import { AgentRuntimeErrorType, ChatErrorType } from '@lobechat/types';
+import { ToolCallIdTooLongError } from '@lobechat/utils/toolCallIdIssue';
 import { describe, expect, it } from 'vitest';
 
 import { refineErrorCode } from './refine';
@@ -24,6 +25,19 @@ describe('refineErrorCode', () => {
           message: 'Failed query: rollback\nparams: ',
         }),
       ).toBe(AgentRuntimeErrorType.DatabasePersistError);
+    });
+
+    // A browser run and the `lh` CLI only hold the message of the refused request.
+    it.each([
+      String(ChatErrorType.InternalServerError),
+      AgentRuntimeErrorType.AgentRuntimeError,
+      AgentRuntimeErrorType.HeteroAgentRuntimeError,
+    ])('finds a thought signature in the tool call id from the text of a %s', (errorType) => {
+      const message = (id: string) => new ToolCallIdTooLongError(id).message;
+      expect(refineErrorCode({ errorType, message: message('call_1__thought__QUJD') })).toBe(
+        AgentRuntimeErrorType.ToolCallIdEmbedsThoughtSignature,
+      );
+      expect(refineErrorCode({ errorType, message: message('x'.repeat(4000)) })).toBeUndefined();
     });
 
     it('refines a CLI Agent failure, but never back into the generic bucket', () => {
@@ -302,6 +316,65 @@ describe('refineErrorCode', () => {
           message: 'conflict, no details',
         }),
       ).toBe(AgentRuntimeErrorType.UpstreamHttpError);
+    });
+  });
+
+  describe('connection failures', () => {
+    const { AgentRuntimeError, ProviderBizError, ProviderNetworkError, ProviderStreamInterrupted } =
+      AgentRuntimeErrorType;
+    const failures = [
+      ['fetch failed', ProviderNetworkError],
+      ['Connection error.', ProviderNetworkError],
+      ['Request timed out.', ProviderNetworkError],
+      ['connect ECONNREFUSED 203.0.113.7:443', ProviderNetworkError],
+      ['read ECONNRESET', ProviderNetworkError],
+      ['write EPIPE', ProviderNetworkError],
+      ['getaddrinfo ENOTFOUND api.example.com', ProviderNetworkError],
+      ['getaddrinfo EAI_AGAIN api.example.com', ProviderNetworkError],
+      ['socket hang up', ProviderNetworkError],
+      ['other side closed', ProviderNetworkError],
+      [
+        'Client network socket disconnected before secure TLS connection was established',
+        ProviderNetworkError,
+      ],
+      ['The operation was aborted due to timeout', ProviderNetworkError],
+      ['upstream error: do request failed: read ECONNRESET', ProviderNetworkError],
+      ['terminated', ProviderStreamInterrupted],
+      [
+        'Invalid response body while trying to fetch https://api.example.com/v1: Premature close',
+        ProviderStreamInterrupted,
+      ],
+    ] as const;
+
+    it.each(failures)('names "%s" from a provider adapter', (message, code) => {
+      expect(refineErrorCode({ errorType: AgentRuntimeError, message })).toBe(code);
+      expect(refineErrorCode({ errorType: ProviderBizError, message })).toBe(code);
+    });
+
+    // Redis and Postgres say the same, and their raw throws arrive as a 500.
+    it.each(['connect ECONNREFUSED 10.0.0.1:6379', 'read ECONNRESET', 'terminated'])(
+      'does not blame the provider for a 500-wrapped "%s"',
+      (message) => {
+        const errorType = String(ChatErrorType.InternalServerError);
+        expect(refineErrorCode({ errorType, message })).toBeUndefined();
+      },
+    );
+
+    it.each([
+      'x is not a function',
+      'This operation was aborted',
+      'The session was terminated by an administrator',
+    ])('leaves "%s" with the engine', (message) => {
+      expect(refineErrorCode({ errorType: AgentRuntimeError, message })).toBeUndefined();
+    });
+
+    it('prefers a cause the message names over the dropped connection', () => {
+      expect(
+        refineErrorCode({
+          errorType: ProviderBizError,
+          message: 'No available channel for model gpt-6-astra: read ECONNRESET',
+        }),
+      ).toBe(AgentRuntimeErrorType.NoAvailableChannel);
     });
   });
 

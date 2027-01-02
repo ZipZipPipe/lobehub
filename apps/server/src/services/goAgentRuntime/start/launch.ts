@@ -1,9 +1,12 @@
 import { toBinary } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
+import type { AgentState } from '@lobechat/agent-runtime';
+import { SourceCheck_By } from '@lobechat/proto/agent-runtime/input';
 import { type StartRequest, StartRequestSchema } from '@lobechat/proto/agent-runtime/turn';
-import type { SerializedAgentHook } from '@lobechat/types';
+import type { RunEngineNote, SerializedAgentHook } from '@lobechat/types';
 import { eq } from 'drizzle-orm';
 
+import type { SourceCheckBy } from '@/business/server/agent-run/agentRuntimeSourceCheck';
 import { InboundWebhookModel } from '@/database/models/inboundWebhook';
 import { agentOperations } from '@/database/schemas';
 import type { LobeChatDatabase } from '@/database/type';
@@ -14,10 +17,12 @@ import {
 import type { RunningTurn } from '@/server/services/aiAgent/steerQueue/eligibility';
 import { assertRouteDelivery } from '@/server/services/inboundWebhook/assertRouteDelivery';
 import { webhookRouteGrantKey } from '@/server/services/inboundWebhook/routeGrant';
+import type { ENGINE_REDIS } from '@/server/services/redis/agentRuntimeHost';
 import { turnLog } from '@/server/utils/goAgentRuntimeLog';
+import { recordTimings, timePart, type WorkTimings } from '@/server/utils/workTimings';
 
-import { goAgentRuntimeAdmissionError } from '../admissionError';
-import type { HostOperation } from '../host/operation';
+import { goAgentRuntimeAdmissionError, withSwitchHint } from '../admissionError';
+import { documentsAgentOf, type HostOperation } from '../host/operation';
 import { toolCatalog } from '../toolCatalog';
 import { turnClient } from '../turn/client';
 import { turnServices } from '../turn/services';
@@ -27,6 +32,7 @@ import { buildRunState, collectContext, type RunSource } from './collect';
 import { noteFollowUpSettings } from './followUpSettings';
 import { buildStartRequest, type TurnTrace } from './request';
 import { snapshotStore } from './snapshots';
+import { mayViewAnswers } from './viewable';
 
 /** `metadata.turn` of an accepted turn. */
 export interface AcceptedTurn extends TurnTrace {
@@ -41,12 +47,30 @@ export interface AcceptedTurn extends TurnTrace {
   commandDigest: string;
   commitId?: string;
   deploymentId: string;
+  /** Why this engine has the turn. Only logged. */
+  engineNote?: RunEngineNote;
   epoch?: number;
+  /**
+   * `engine` when the Go engine builds the first model request, instead of this server. Settled when
+   * the turn is accepted, so that a repeated Start does the same.
+   */
+  firstRequestBy?: 'engine';
   /** Settings a message has to agree with to join the turn. */
   followUpSettings?: RunningTurn;
   generation: number;
   historyRev: number;
+  /**
+   * `agent-runtime` when what this server keeps about the turn is in the Redis of the engine.
+   * Absent when it is in `REDIS_URL`. Never changes, and a child has the one of its parent: see
+   * `HostStores`.
+   */
+  hostStore?: typeof ENGINE_REDIS;
   parentDispatchId?: string;
+  /**
+   * Who judges what the turn may still read, unless this server does it alone. Settled like
+   * `firstRequestBy`, for the whole turn.
+   */
+  sourceCheckBy?: Exclude<SourceCheckBy, 'host'>;
   /** When a child is stopped, as epoch milliseconds. */
   stopAtMs?: number;
   trigger?: string;
@@ -89,6 +113,22 @@ const waitsForGo = (operation: HostOperation | undefined): operation is HostOper
 export const storedHooks = ({ metadata }: HostOperation) =>
   ((metadata?._hooks as SerializedAgentHook[] | undefined) ?? []).map(({ type }) => type);
 
+const checks = {
+  compared: SourceCheck_By.HOST_COMPARED,
+  engine: SourceCheck_By.ENGINE,
+};
+const checkNames: Partial<Record<SourceCheck_By, SourceCheckBy>> = {
+  [SourceCheck_By.ENGINE]: 'engine',
+  [SourceCheck_By.HOST_COMPARED]: 'compared',
+};
+
+/** Absent when only this server judges the sources. */
+const sourceCheckOf = (operation: HostOperation) => {
+  const by = acceptedTurn(operation)?.sourceCheckBy;
+  // Without an agent the engine finds that the conversation has no documents.
+  return by && { agentId: documentsAgentOf(operation) ?? '', by: checks[by] };
+};
+
 type Client = Pick<ReturnType<typeof turnClient>, 'getView' | 'start'>;
 
 async function collect(
@@ -123,8 +163,11 @@ async function collect(
     }
   const deviceId = state.binding?.device?.id;
   if (deviceId) await noteFollowUpSettings(deps.db, operation.id, { deviceId });
-  const { previous, store } = snapshotStore(client);
-  const run = await collectContext(deps, state, store);
+  const byEngine =
+    turn.firstRequestBy === 'engine' &&
+    (await timePart('viewable', () => mayViewAnswers(deps, state)));
+  const { previous, store } = snapshotStore(client, { readsEngine: !byEngine });
+  const run = await collectContext(deps, state, store, { assemble: !byEngine });
   return buildStartRequest({
     db: deps.db,
     deployment,
@@ -136,6 +179,7 @@ async function collect(
     place: turn,
     run,
     snapshots: previous,
+    sourceCheck: sourceCheckOf(operation),
   });
 }
 
@@ -167,13 +211,31 @@ async function call(client: Client, request: StartRequest) {
  *
  * @returns whether the engine has it. If not, a later restart finds out.
  */
-async function send(client: Client, request: StartRequest): Promise<boolean> {
+async function send(
+  client: Client,
+  request: StartRequest,
+  collected: WorkTimings,
+  hostStore: AcceptedTurn['hostStore'],
+): Promise<boolean> {
+  const startedAt = performance.now();
   const byteLength = measure(request);
   const { turnId } = request;
   for (const pause of [...pausesMs, undefined])
     try {
       await call(client, request);
-      turnLog.info('A turn was handed over', { bytes: byteLength, operationId: turnId });
+      turnLog.info('A turn was handed over', {
+        bytes: byteLength,
+        collectMs: collected.ms,
+        // Who builds the first model request.
+        firstRequestBy: request.context?.fresh ? 'engine' : 'host',
+        handOverMs: Math.round(performance.now() - startedAt),
+        // Which Redis has what this server keeps about it.
+        hostStore: hostStore ?? 'main',
+        operationId: turnId,
+        parts: collected.parts,
+        // Who judges what the turn may still read.
+        sourceCheckBy: checkNames[request.context?.sourceCheck?.by ?? 0] ?? 'host',
+      });
       return true;
     } catch (cause) {
       if (cause instanceof Refused) throw cause;
@@ -202,10 +264,18 @@ async function send(client: Client, request: StartRequest): Promise<boolean> {
   return false;
 }
 
-const failureOf = (error: unknown): StartFailure => {
-  if (error instanceof Refused) return error.failure;
-  if (error instanceof ConnectError)
-    return { message: goAgentRuntimeAdmissionError(error).message };
+/** What a user is told. The other engine is offered for what only this one cannot do. */
+const failureOf = (operation: HostOperation, error: unknown): StartFailure => {
+  // A child has the engine of its parent, whose model reads this.
+  const offer = operation.parentOperationId ? (message: string) => message : withSwitchHint;
+  if (error instanceof Refused) {
+    const { message, outcome } = error.failure;
+    return outcome === 'refused' ? { ...error.failure, message: offer(message) } : error.failure;
+  }
+  if (error instanceof ConnectError) {
+    const { code, message } = goAgentRuntimeAdmissionError(error);
+    return { message: code === 'SERVICE_UNAVAILABLE' ? offer(message) : message };
+  }
   return { message: error instanceof Error ? error.message : 'Unknown error starting agent' };
 };
 
@@ -215,10 +285,17 @@ async function handOver(
   turnId: string,
   collecting: () => Promise<StartRequest>,
 ) {
-  const request = await collecting();
+  let collected: WorkTimings = { ms: 0, parts: {} };
+  const request = await recordTimings(collecting, (timings, result) => {
+    collected = timings;
+    // The line of the hand-over has them otherwise.
+    if (!result)
+      turnLog.info('The context of a turn was not collected', { operationId: turnId, ...timings });
+  });
   // Somebody may have stopped it meanwhile. The engine would find out as well.
-  if (!waitsForGo(await readTurn(db, turnId))) return;
-  await send(client, request);
+  const operation = await readTurn(db, turnId);
+  if (!waitsForGo(operation)) return;
+  await send(client, request, collected, acceptedTurn(operation)?.hostStore);
 }
 
 /** Starts a turn right after it was accepted, with all its process knows. */
@@ -236,7 +313,7 @@ export async function launch(
     );
   } catch (error) {
     // Nothing was sent, or the engine said no.
-    const failure = failureOf(error);
+    const failure = failureOf(operation, error);
     if (!(error instanceof Refused))
       turnLog.error('A turn could not be prepared', { error, operationId: operation.id });
     await endUnstarted(db, operation.id, turnServices(db, deployment).report, { failure });
@@ -275,11 +352,11 @@ export async function restart(
     );
   } catch (error) {
     if (error instanceof Refused) {
-      await fail(error.failure);
+      await fail(failureOf(operation, error));
       return;
     }
     turnLog.error('A turn could not be prepared again', { error, operationId: turnId });
     // Another server may have been faster. An error of this question decides nothing.
-    if (age >= giveUpAfterMs && !(await knows())) await fail(failureOf(error));
+    if (age >= giveUpAfterMs && !(await knows())) await fail(failureOf(operation, error));
   }
 }

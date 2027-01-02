@@ -318,7 +318,7 @@ describe('run protocol negotiation', () => {
     TIMEOUT,
   );
 
-  it('rejects OpenResponses before opening an SSE stream on an incompatible conversation', async () => {
+  it('refuses an OpenResponses stream only in a conversation of the Go engine, and says why', async () => {
     const app = new Hono();
     app.use('*', async (c, next) => {
       c.set('userId' as never, USER as never);
@@ -329,13 +329,9 @@ describe('run protocol negotiation', () => {
     await db
       .insert(topics)
       .values({ agentId, id: topicId, userId: USER, metadata: { harness: 'go-v1' } });
-    for (const previous of [topicId, undefined]) {
-      if (!previous)
-        await db
-          .update(agents)
-          .set({ chatConfig: { newTopicHarness: 'go-v1' } })
-          .where(eq(agents.id, agentId));
-      const result = await app.request('/', {
+    await preferGo();
+    const stream = (previous?: string) =>
+      app.request('/', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -345,13 +341,27 @@ describe('run protocol negotiation', () => {
           stream: true,
         }),
       });
-      expect(result.status).toBe(412);
-      expect(result.headers.get('content-type')).not.toContain('event-stream');
-    }
+    const refused = await stream(topicId);
+    expect(refused.status).toBe(412);
+    expect(refused.headers.get('content-type')).not.toContain('event-stream');
+    const text = await refused.text();
+    expect(text).toContain('This API cannot continue a conversation');
+    // There is no app to update.
+    expect(text).not.toContain('update the app');
     expect(modelCall).not.toHaveBeenCalled();
+
+    // A new one begins on the previous engine, as it does without a stream.
+    const opened = await stream();
+    expect(opened.status).toBe(200);
+    expect(opened.headers.get('content-type')).toContain('event-stream');
+    await opened.text();
+    const all = await db.select().from(topics).where(eq(topics.userId, USER));
+    const fresh = all.find(({ id }) => id !== topicId);
+    expect(fresh).toBeDefined();
+    expect(fresh?.metadata?.harness).toBeUndefined();
   });
 
-  it('keeps an authorized Go operation readable but refuses legacy interventions and stream', async () => {
+  it('tells of a run of the Go engine that has ended, also when that engine is gone', async () => {
     const topicId = 'tpc_bound_operation';
     const id = 'op_1798459200000_agt_a_tpc_b_go_860b5642e5a04b7e9c117516831b81d3';
     await db.delete(agentOperations).where(eq(agentOperations.id, id));
@@ -363,15 +373,25 @@ describe('run protocol negotiation', () => {
       agentId,
       topicId,
       userId: USER,
-      status: 'running',
-      metadata: { loop: { phase: 'working' } },
+      status: 'interrupted',
     });
-    expect((await request('/' + id)).status).toBe(200);
-    expect((await request('/' + id + '/interventions')).status).toBe(412);
+    vi.unstubAllEnvs();
+    expect(await json(await request('/' + id))).toMatchObject({ id, status: 'cancelled' });
+    expect(await json(await request('/' + id + '/interventions'))).toEqual({ items: [] });
     // Not refused: it reaches the queue, which this suite has no Redis for.
     expect((await request('/' + id + '/messages')).status).toBe(503);
-    expect((await request('/' + id + '/events')).status).toBe(412);
-    expect((await request('/' + id + '/events', { as: STRANGER })).status).toBe(404);
+    const events = await readEvents(await request('/' + id + '/events'));
+    expect(events.map(({ event }) => event)).toEqual(['run.started', 'run.cancelled']);
+    const late = await request('/' + id + '/tool-results', {
+      body: { results: [{ callId: 'call_1', output: 'Late' }] },
+      method: 'POST',
+    });
+    expect(late.status).toBe(409);
+    expect(await late.text()).toContain('not waiting for results of your tools');
+    const context = await request('/' + id + '/context', { body: { contexts: [] }, method: 'PUT' });
+    expect(context.status).toBe(409);
+    for (const path of ['', '/events', '/interventions'])
+      expect((await request('/' + id + path, { as: STRANGER })).status).toBe(404);
     expect(modelCall).not.toHaveBeenCalled();
   });
 });

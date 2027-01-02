@@ -12,6 +12,7 @@ import { getModelPricing } from '../../../utils/getModelPricing';
 import { StreamingResponse } from '../../../utils/response';
 import type { AnthropicCompatibleFactoryOptions } from '../../anthropicCompatible';
 import type { AnthropicCompatibleRuntimeContext } from '../../anthropicCompatible/context';
+import { withProviderEvents } from '../../providerEvents';
 import { readableFromAsyncIterable } from '../../streams/protocol';
 import {
   anchorToolsInToolResults,
@@ -26,7 +27,6 @@ import {
 } from './diagnostics';
 import { prepareAnthropicToolChanges } from './inlineToolChanges';
 import { transformMessageToStream } from './nonStreamToStream';
-import { withProviderEvents } from './providerEvents';
 import { AnthropicStream, type AnthropicStreamOptions } from './stream';
 import { resolveDropMismatchedThinking, THINKING_BINDING_BETA } from './thinkingBinding';
 import { withAcceptedToolUseIds } from './toolUseId';
@@ -126,6 +126,9 @@ export const chatViaMessages = async (
   const responsePromise = runtime.client.messages.create(providerRequestPayload, {
     headers,
     signal: options?.signal,
+    // Only the default gives way, not a time that was configured.
+    ...(options?.requestTimeout &&
+      !runtime.hasConfiguredTimeout && { timeout: options.requestTimeout }),
   });
   /**
    * Custom Anthropic-compatible clients may return a plain Promise instead

@@ -2,7 +2,7 @@ import type { AiModelReasoningConfig } from 'model-bank';
 import { AiModelReasoningConfigWriteSchema } from 'model-bank/aiModel';
 import { z } from 'zod';
 
-import type { AgentHarness, HarnessChange } from '../agent/chatConfig';
+import type { AgentHarness, TopicHarnessChange } from '../agent/chatConfig';
 import type { HeterogeneousRuntimeConfigField } from '../agent/heterogeneousRuntimeConfig';
 import type {
   HeterogeneousReasoningEffort,
@@ -260,10 +260,13 @@ export interface ChatTopicMetadata {
   evalHistoryTailMessageId?: string;
   /** Immutable initial Memory hashes keyed by run/topic/thread attempt ID, including empty fixtures. */
   evalMemoryFixtures?: Record<string, string>;
-  /** Owner of future sends. A topic may move from legacy to go-v1 only. */
+  /**
+   * The engine of the last round, or the one a topic was created with. The next round can have
+   * another: ask `chooseTopicHarness` of `@lobechat/const/harness` instead of reading this.
+   */
   harness?: AgentHarness;
-  /** Set when an existing topic was moved to go-v1. A topic that started there has none. */
-  harnessUpgrade?: HarnessChange;
+  /** The last change of the engine. A topic that still has the one it was created with has none. */
+  harnessUpgrade?: TopicHarnessChange;
   /**
    * Scoped pointer to the currently active assistant message for a running
    * heterogeneous agent operation. Includes `operationId` so cold-start
@@ -281,6 +284,34 @@ export interface ChatTopicMetadata {
    * agent's effort" by `applyTopicModelToHeterogeneousProvider`.
    */
   heteroEffort?: HeterogeneousReasoningEffort;
+  /**
+   * Persistent session id for a heterogeneous agent.
+   * Saved after each turn so the next message in the same topic can resume
+   * the conversation (e.g. Claude Code CLI uses `--resume <sessionId>`).
+   *
+   * Two write paths share this field:
+   *
+   *   - **Desktop renderer** writes from `executeHeterogeneousAgent` after
+   *     the local CLI process finishes. Resume is gated on `workingDirectory`
+   *     equality because CC stores sessions per-cwd under
+   *     `~/.claude/projects/<encoded-cwd>/`.
+   *   - **Cloud server** writes from `aiAgent.heteroFinish` (and from in-stream
+   *     terminal events) when the sandbox CLI run completes. The sandbox
+   *     mounts a stable cwd, so server-side resume does not check
+   *     `workingDirectory`.
+   */
+  /**
+   * Last reported live-steer capability for a runtime-dependent heterogeneous
+   * agent (e.g. Codex `app-server` vs `codex exec`) on this topic, scoped by
+   * execution device, auth mode, and Codex App Server toggle so subsequent
+   * turns only reuse it when the runtime scope still matches.
+   */
+  heteroLiveSteer?: {
+    authMode?: string;
+    codexAppServer?: boolean;
+    deviceId?: string | null;
+    liveSteer: boolean;
+  };
   /**
    * Claude Code permission mode of this topic:
    * what its next run starts in, and the mode Claude Code last reported, so a
@@ -338,22 +369,6 @@ export interface ChatTopicMetadata {
    * session id.
    */
   heteroSessionCarryover?: HeteroSessionCarryover;
-  /**
-   * Persistent session id for a heterogeneous agent.
-   * Saved after each turn so the next message in the same topic can resume
-   * the conversation (e.g. Claude Code CLI uses `--resume <sessionId>`).
-   *
-   * Two write paths share this field:
-   *
-   *   - **Desktop renderer** writes from `executeHeterogeneousAgent` after
-   *     the local CLI process finishes. Resume is gated on `workingDirectory`
-   *     equality because CC stores sessions per-cwd under
-   *     `~/.claude/projects/<encoded-cwd>/`.
-   *   - **Cloud server** writes from `aiAgent.heteroFinish` (and from in-stream
-   *     terminal events) when the sandbox CLI run completes. The sandbox
-   *     mounts a stable cwd, so server-side resume does not check
-   *     `workingDirectory`.
-   */
   heteroSessionId?: string;
   /**
    * Heterogeneous-agent session ids scoped by effective working directory.
@@ -701,6 +716,68 @@ const worktreeStartRunSchema = topicScheduledRunBaseSchema.extend({
   waitingForDevice: z.boolean().optional(),
 });
 
+const waitingRunSlotRunSchema = topicScheduledRunBaseSchema.extend({
+  /** Client stream declarations captured at send time so terminal snapshots keep Works and recovery cards. */
+  acceptsArtboardWorks: z.boolean().optional(),
+  acceptsFileWorks: z.boolean().optional(),
+  acceptsImageToolErrorCard: z.boolean().optional(),
+  acceptsMemberRuntimeEnd: z.boolean().optional(),
+  /** Additional per-turn context fragments attached by the composer (e.g. page/document context). */
+  additionalContexts: z.array(z.record(z.string(), z.unknown())).optional(),
+  /** Resolved executing agent id (may differ from topic.agentId inside a writable @Agent thread). */
+  agentId: z.string().optional(),
+  /** Preserved non-transient appContext fields (e.g. scope, editingAgentId, pageId, threadId). */
+  appContext: z.record(z.string(), z.unknown()).optional(),
+  /** Client capabilities and protocol version declared at send time. */
+  clientCapabilities: z.record(z.string(), z.unknown()).optional(),
+  clientProtocol: z.number().optional(),
+  /** What the send drew in the rollout of the Go engine, if it did. The start does not draw again. */
+  engineDraw: z
+    .object({
+      by: z.enum(['draw_hit', 'draw_miss']),
+      percent: z.number().optional(),
+      share: z.enum(['existing-topics', 'new-topics']),
+    })
+    .optional(),
+  /** Deployment-specific parameters captured at send time. */
+  extensions: z.record(z.string(), z.string()).optional(),
+  /** File ids attached to the queued user message. */
+  fileIds: z.array(z.string()).optional(),
+  kind: z.literal('waiting_run_slot'),
+  /** LLM execution location (e.g. client-side vs server-side) captured at send time. */
+  llmExecutor: z.record(z.string(), z.unknown()).optional(),
+  /** Originating local desktop device id when the send was initiated from Desktop. */
+  localDeviceId: z.string().optional(),
+  /** Most LLM calls the caller allowed the run. */
+  maxLlmCalls: z.number().optional(),
+  /** Step budget the caller gave the run. */
+  maxSteps: z.number().optional(),
+  /** Agents explicitly @-mentioned in the composer for this turn. */
+  mentionedAgents: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
+  /** Model override captured at send time (the agent default is used if absent). */
+  model: z.string().optional(),
+  /** Provider override captured at send time. */
+  provider: z.string().optional(),
+  /** Submitting member's user id (may differ from topic.userId in shared workspaces). */
+  requestedByUserId: z.string().optional(),
+  /** Explicit device picked for this turn, if any. */
+  requestedDeviceId: z.string().optional(),
+  /** Whether the turn requires a device rather than falling back to sandbox. */
+  requireDevice: z.boolean().optional(),
+  /** Which concurrency cap the run is waiting on, for user-facing status copy. */
+  scope: z.enum(['personal', 'workspace']),
+  selectedSkillIds: z.array(z.string()).optional(),
+  selectedToolIds: z.array(z.string()).optional(),
+  /** Submitting desktop device routing hint for `auto` execution targets. */
+  sourceDeviceId: z.string().optional(),
+  /** Thread id when the queued send targeted a sub-thread of the topic. */
+  threadId: z.string().optional(),
+  /** User intervention preferences captured at send time. */
+  userInterventionConfig: z.record(z.string(), z.unknown()).optional(),
+  /** The persisted user message whose turn starts once a concurrency slot opens. */
+  userMessageId: z.string(),
+});
+
 /**
  * A deferred agent run on a topic: *when* to run (`runAt`), a lease so only one
  * replica dispatches it (`claim`), and *what* to run (the `kind` variant).
@@ -716,6 +793,7 @@ export const topicScheduledRunSchema = z.discriminatedUnion('kind', [
   resumeAfterRateLimitRunSchema,
   delayedStartRunSchema,
   worktreeStartRunSchema,
+  waitingRunSlotRunSchema,
 ]);
 
 export type TopicScheduledRunClaim = z.infer<typeof topicScheduledRunClaimSchema>;
@@ -723,6 +801,7 @@ export type ResumeAfterRateLimitRun = z.infer<typeof resumeAfterRateLimitRunSche
 export type DelayedStartRun = z.infer<typeof delayedStartRunSchema>;
 export type FirstSendWorktree = z.infer<typeof firstSendWorktreeSchema>;
 export type WorktreeStartRun = z.infer<typeof worktreeStartRunSchema>;
+export type WaitingRunSlotRun = z.infer<typeof waitingRunSlotRunSchema>;
 export type TopicScheduledRun = z.infer<typeof topicScheduledRunSchema>;
 
 /**
@@ -784,7 +863,7 @@ export const parseTopicScheduledRun = (raw: unknown): TopicScheduledRun | null =
 
 export const chatTopicMetadataUpdateSchema = z.object({
   boundDeviceId: z.string().optional(),
-  /** A topic may opt in exactly once. No update can undo the binding. */
+  /** Only from clients before `topic.switchTopicHarness`, which could not switch a topic back. */
   harness: z.literal('go-v1').optional(),
   heteroEffort: z
     .custom<HeterogeneousReasoningEffort>((value) => typeof value === 'string')

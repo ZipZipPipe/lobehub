@@ -74,6 +74,11 @@ import {
   resolveUserInterventionConfig,
 } from '@/store/chat/slices/agentRun/actions/transports/gateway/execRequest';
 import {
+  resolveLocalHeteroSteerMetadata,
+  resolveSendSteerMetadata,
+  watchRunIfSteerUnsupported,
+} from '@/store/chat/slices/agentRun/actions/transports/gateway/runSteerInit';
+import {
   canQueueOnServer,
   findServerHeldQueueKey,
   handOffQueuedMessage,
@@ -123,7 +128,7 @@ import {
   processCommands,
 } from '../commandBus';
 import { preparePageConversation } from '../pageConversation';
-import { mergePartialPersistedMessages, resolveSendResponseMessages } from '../persistedMessages';
+import { resolveSendResponseMessages } from '../persistedMessages';
 import { resolveExistingTopicForRun } from '../resolveExistingTopic';
 import { resolveAssistantRunModel } from './assistantRunModel';
 import { resolveComposerRuntime } from './composerRuntime';
@@ -136,7 +141,12 @@ import { findRunningBlockingOp } from './queueBlockingOp';
 import { resolveSendProjectRun, resolveSendRunCwd } from './runCwd';
 import { getSendConversationMode } from './sendConversationMode';
 import { showSendErrorInContext } from './sendErrorNotice';
-import { acceptsGatewayHandoff, resolveSendHarness, shouldUseGateway } from './sendHarness';
+import {
+  acceptsGatewayHandoff,
+  resolveSendHarness,
+  shouldUseGateway,
+  waitsBehindGo,
+} from './sendHarness';
 import { submitFirstSendWorktree } from './submitFirstSendWorktree';
 import { syncCreatedThread } from './syncCreatedThread';
 import { throwIfSendAborted } from './throwIfSendAborted';
@@ -283,12 +293,8 @@ export class ConversationLifecycleActionImpl {
     // Keep the current conversation as the owner, but resolve runtime/config
     // from the mentioned agent so Lobe AI is never invoked for this message.
     // During a live Go run it waits in the conversation's queue like any other message.
-    const hasBlockingRun =
-      !!context.topicId &&
-      resolveSendHarness(this.#get, context).go &&
-      operationSelectors.getRunningQueueBlockingOperationIds(context)(this.#get()).length > 0;
     const directMentionRoute =
-      !context.groupId && !hasBlockingRun
+      !context.groupId && !waitsBehindGo(this.#get, context)
         ? parseSingleAgentMentionDirectRoute(editorData)
         : undefined;
     const agentId = directMentionRoute?.agent.id ?? ownerAgentId;
@@ -332,9 +338,11 @@ export class ConversationLifecycleActionImpl {
         )
       : undefined;
     const pendingDirectory = this.#get().pendingNewTopicDirectory;
+    const harnessOf = (context: ConversationContext) =>
+      resolveSendHarness(this.#get, context, agentId, onlyAddUserMessage);
     /** Where this send runs, and in which directory. Nothing when its device refused it. */
     const resolveRun = async (context: ConversationContext) => {
-      const { boundTopic, go } = resolveSendHarness(this.#get, context, agentId);
+      const { boundTopic, go } = harnessOf(context);
       // Runtime selection uses the switcher's per-user device override (a private
       // workspace-local pick is safe to run in-process on this member's desktop);
       // an existing conversation then stays on the machine it already ran on.
@@ -385,7 +393,7 @@ export class ConversationLifecycleActionImpl {
         workspaceScoped,
       };
     };
-    const startsOnGo = resolveSendHarness(this.#get, context, agentId).go;
+    const startsOnGo = harnessOf(context).go;
     let run = startsOnGo ? undefined : await resolveRun(context);
     if (!run && !startsOnGo) return void onPreflightFailure?.(); // own device refused it (toasted)
 
@@ -438,10 +446,7 @@ export class ConversationLifecycleActionImpl {
     }
 
     // The commands of a Go topic come first, and /newTopic can move the send to Go.
-    if (
-      !run ||
-      (commandOverrides.forceNewTopic && resolveSendHarness(this.#get, context, agentId).go)
-    )
+    if (!run || (commandOverrides.forceNewTopic && harnessOf(context).go))
       run = await resolveRun(context);
     if (!run) return void onPreflightFailure?.();
     const {
@@ -749,9 +754,14 @@ export class ConversationLifecycleActionImpl {
       context: { ...operationContext, messageId: tempId },
       label: 'Send Message',
       metadata: {
-        // Mark this as thread operation if threadId exists
         inThread: !!operationContext.threadId,
         inputEditorTempState: jsonState,
+        ...resolveSendSteerMetadata(
+          operationContext,
+          operationContext.topicId
+            ? topicSelectors.getTopicById(operationContext.topicId)(this.#get())?.metadata
+            : undefined,
+        ),
         ...(steeredTurnStartTime === undefined ? {} : { turnStartTime: steeredTurnStartTime }),
       },
     });
@@ -1289,15 +1299,14 @@ export class ConversationLifecycleActionImpl {
           heteroMessageKey,
         );
       this.#get().moveVoiceMessages(operationContext, heteroContext);
-      const heteroMessages = heteroResponseMeta.__isPartialMessages
-        ? mergePartialPersistedMessages(
-            this.#get().messagesMap[heteroMessageKey] || [],
-            heteroData.messages,
-            [tempId, tempAssistantId],
-          )
-        : heteroData.messages;
-
-      // Replace optimistic messages with persisted ones
+      const heteroMessages = resolveSendResponseMessages({
+        currentMessages: this.#get().dbMessagesMap[heteroMessageKey] ?? [],
+        isPartial: !!heteroResponseMeta.__isPartialMessages,
+        messages: heteroData.messages,
+        replacedMessageIds: [tempId, tempAssistantId],
+        userMessageId: heteroData.userMessageId,
+        userMessageMetadata,
+      });
       this.#get().replaceMessages(heteroMessages, {
         action: 'sendMessage/serverResponse',
         context: heteroContext,
@@ -1396,13 +1405,22 @@ export class ConversationLifecycleActionImpl {
       // and bucketed by resolveStatusBucket) plus the running
       // execHeterogeneousAgent operation below (operations-driven overlay).
 
-      // Start heterogeneous agent execution
+      const localSteerMetadata = resolveLocalHeteroSteerMetadata(heterogeneousProvider.type);
       const { operationId: heteroOpId } = this.#get().startOperation({
         context: heteroExecutionContext,
         label: 'Heterogeneous Agent Execution',
-        metadata: { heteroAutoRetryAvailable: true, heterogeneousType: heterogeneousProvider.type },
+        metadata: {
+          heteroAutoRetryAvailable: true,
+          heterogeneousType: heterogeneousProvider.type,
+          ...localSteerMetadata,
+        },
         parentOperationId: operationId,
         type: 'execHeterogeneousAgent',
+      });
+      watchRunIfSteerUnsupported(localSteerMetadata, {
+        context: heteroExecutionContext,
+        get: this.#get,
+        operationId: heteroOpId,
       });
 
       this.#get().associateMessageWithOperation(heteroData.assistantMessageId, heteroOpId);
@@ -1842,7 +1860,7 @@ export class ConversationLifecycleActionImpl {
       data = {
         ...data,
         messages: resolveSendResponseMessages({
-          currentMessages: this.#get().messagesMap[finalMessageKey] || [],
+          currentMessages: this.#get().dbMessagesMap[finalMessageKey] ?? [],
           isPartial: !!responseMeta.__isPartialMessages,
           messages: data.messages,
           replacedMessageIds: [tempId, tempAssistantId],

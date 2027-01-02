@@ -17,7 +17,7 @@ export interface Reply {
   /** Refuses the request with this status and the text as its message. */
   status?: number;
   text?: string;
-  /** What Claude thinks first, one block for each. */
+  /** What the model thinks first, one block for each. */
   thoughts?: string[];
   /** How long an answer in the format of Anthropic says it is. */
   tokens?: number;
@@ -194,32 +194,30 @@ const claude = ({ calls, text, thoughts, tokens }: Reply) => {
   return events.map((event) => [event.type as string, event] as const);
 };
 
-const gemini = ({ calls, text }: Reply) =>
-  [
-    {
-      candidates: [
-        {
-          content: {
-            parts: [
-              ...(text ? [{ text }] : []),
-              // The vendor signs the first call of an answer.
-              ...(calls ?? []).map(({ args, id, name }, index) => ({
-                functionCall: { args, name },
-                ...(index === 0 && {
-                  thoughtSignature: Buffer.from(`signed ${id}`).toString('base64'),
-                }),
-              })),
-            ],
-            role: 'model',
-          },
-          finishReason: 'STOP',
-          index: 0,
-        },
-      ],
-      modelVersion: 'served',
-      usageMetadata: { candidatesTokenCount: 5, promptTokenCount: 10, totalTokenCount: 15 },
-    },
+const gemini = ({ calls, text, thoughts }: Reply) => {
+  const signed = (what: string) => ({
+    thoughtSignature: Buffer.from(`signed ${what}`).toString('base64'),
+  });
+  const chunk = (parts: unknown[], end: Record<string, unknown> = {}) => ({
+    candidates: [{ content: { parts, role: 'model' }, index: 0, ...end }],
+    modelVersion: 'served',
+    usageMetadata: { candidatesTokenCount: 5, promptTokenCount: 10, totalTokenCount: 15 },
+  });
+  return [
+    ...(thoughts ?? []).map((thought) =>
+      chunk([{ text: thought, thought: true, ...signed(thought) }]),
+    ),
+    ...(text ? [chunk([{ text }])] : []),
+    chunk(
+      // The vendor signs the first call of an answer.
+      (calls ?? []).map(({ args, id, name }, index) => ({
+        functionCall: { args, name },
+        ...(index === 0 && signed(id)),
+      })),
+      { finishReason: 'STOP' },
+    ),
   ].map((item) => ['', item] as const);
+};
 
 const formatOf = (path: string) => {
   if (path.includes('/chat/completions')) return chat;
@@ -268,9 +266,20 @@ const commandAnswer = (deviceId: string, question: string) => {
 };
 
 interface DeviceQuestion {
-  request: { deviceId: string; userId: string; workspaceId?: string };
+  request: {
+    actionId: string;
+    deviceId: string;
+    dispatchId: string;
+    operationId: string;
+    toolCallId: string;
+    userId: string;
+    workspaceId?: string;
+  };
   type: string;
 }
+
+/** What became of a call, as the gateway of the devices tells the engine. */
+type OutcomeOf = (request: DeviceQuestion['request']) => { result: unknown; status: string };
 
 /** The gateway of the devices. */
 const deviceAnswer = (path: string, body: string, devices: string[]) => {
@@ -302,11 +311,15 @@ const deviceAnswer = (path: string, body: string, devices: string[]) => {
 };
 
 /** The same gateway for the engine, which asks one question per connection. */
-const engineAnswer = ({ request, type }: DeviceQuestion, devices: string[]) => {
+const engineAnswer = (
+  { request, type }: DeviceQuestion,
+  devices: string[],
+  outcomeOf?: OutcomeOf,
+) => {
   const { deviceId, userId, workspaceId } = request;
   if (type !== 'lookup')
     return {
-      result: {
+      result: outcomeOf?.(request) ?? {
         result: commandAnswer(deviceId, JSON.stringify(request)),
         status: 'completed',
       },
@@ -324,6 +337,7 @@ export async function openVendor(port?: number) {
   const devices: string[] = [];
   const engineCalls: string[] = [];
   const files = new Map<string, { bytes: Buffer; type: string }>();
+  let outcomeOf: OutcomeOf | undefined;
   let script: Reply[] = [];
   let replyTo: ((body: string) => Reply | undefined) | undefined;
   const server = await listen(async (request, response) => {
@@ -348,9 +362,9 @@ export async function openVendor(port?: number) {
     for (const [index, [event, data]] of format(reply).entries()) {
       if (index === 1) await reply.hold;
       if (index === reply.cut) return response.destroy();
-      response.write(
-        `${event ? `event: ${event}\n` : ''}data: ${typeof data === 'string' ? data : JSON.stringify(data)}\n\n`,
-      );
+      const text = `${event ? `event: ${event}\n` : ''}data: ${typeof data === 'string' ? data : JSON.stringify(data)}\n\n`;
+      // On its way before the next, so that an answer that is cut breaks off after this event.
+      await new Promise((sent) => void response.write(text, sent));
     }
     response.end();
   }, port);
@@ -360,12 +374,14 @@ export async function openVendor(port?: number) {
       connection.once('message', (data) => {
         const question: DeviceQuestion = JSON.parse(String(data));
         engineCalls.push(question.type);
-        connection.send(JSON.stringify(engineAnswer(question, devices)));
+        connection.send(JSON.stringify(engineAnswer(question, devices, outcomeOf)));
       }),
     ),
   );
   return {
     ...server,
+    /** Answers the calls that the engine itself makes on a device from now on. */
+    answerCalls: (answer?: OutcomeOf) => void (outcomeOf = answer),
     devices,
     /** What the engine itself asked the gateway of the devices. */
     engineCalls,

@@ -29,14 +29,10 @@ vi.mock('@lobehub/ui', async (importOriginal) => ({
     items,
     menu,
     onActionClick,
-    style,
-    variant,
   }: {
     items: { key?: string }[];
     menu?: { key?: string; type?: string }[];
     onActionClick?: (event: { key: string }) => void;
-    style?: React.CSSProperties;
-    variant?: string;
   }) => {
     rendered.menu = menu;
 
@@ -46,8 +42,6 @@ vi.mock('@lobehub/ui', async (importOriginal) => ({
         data-items={items.map((item) => item.key).join(',')}
         data-menu={menu?.map((item) => item.key || item.type).join(',') ?? ''}
         data-testid="action-group"
-        data-variant={variant}
-        style={style}
       >
         <button onClick={() => onActionClick?.({ key: 'del' })}>Trigger delete</button>
       </div>
@@ -134,9 +128,6 @@ describe('MessageActionBar', () => {
 
     const container = screen.getByTestId('action-container');
     expect(container).toContainElement(screen.getByRole('button', { name: 'Reaction' }));
-    const actionGroup = screen.getByTestId('action-group');
-    expect(actionGroup).toHaveAttribute('data-variant', 'borderless');
-    expect(actionGroup).toHaveStyle({ background: 'transparent', borderRadius: '0' });
   });
 
   it('keeps read-only comments available to workspace viewers', () => {

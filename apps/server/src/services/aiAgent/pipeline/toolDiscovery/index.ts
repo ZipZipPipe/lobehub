@@ -28,7 +28,7 @@ import {
   applyConnectorActivation,
   areLibraryToolsMerged,
   dropInvalidManifests,
-  getImplicitBuiltinSkillIds,
+  getDefaultBuiltinSkillIds,
   hasConnectorActivator,
   initialToolSelection,
   resolveClientExecutors,
@@ -44,6 +44,7 @@ import {
   manifestBaseIdentifier,
   normalizeBuiltinToolIdentifier,
   normalizeBuiltinToolIdentifiers,
+  RequestTrigger,
   resolveToolMode,
   usesSandboxBrowser,
 } from '@lobechat/types';
@@ -69,10 +70,10 @@ import {
 import { isAgentSignalEnabledForUser } from '@/server/services/agentSignal/featureGate';
 import { resolveUnsupportedMessageApis } from '@/server/services/bot/platforms/messageCapabilities';
 import { deviceGateway } from '@/server/services/deviceGateway';
-import { isMcpAppsEnabled } from '@/server/services/mcp/featureGate';
 import { buildPluginMcpParams } from '@/server/services/mcp/pluginParams';
 import { isSandboxAvailableForUser } from '@/server/services/sandbox/availability';
 import { listGatedToolIds } from '@/server/services/toolExecution/gatedToolIds';
+import { timePart } from '@/server/utils/workTimings';
 
 import { buildAllowedBuiltinTools } from '../../deviceToolRegistry';
 import { applyFrozenEvalManifests } from '../../evalGate/frozenManifests';
@@ -132,6 +133,7 @@ export const discoverTools = async (
     provider,
     resolvedAgentId,
     shareGate,
+    trigger,
   } = ctx;
   const {
     additionalPluginIds,
@@ -447,11 +449,7 @@ export const discoverTools = async (
 
     if (!ctx.isolatedVisitorUserId) {
       connectorManifests = [
-        ...buildConnectorManifests(
-          connectorsMcp,
-          connectorTools,
-          await isMcpAppsEnabled(deps.userId),
-        ),
+        ...buildConnectorManifests(connectorsMcp, connectorTools),
         ...boundConnectorManifests,
       ];
 
@@ -747,6 +745,7 @@ export const discoverTools = async (
           ),
         },
       }),
+      channelReadOnly: trigger === RequestTrigger.Task,
       executionEnv,
       executionEnvUnroutedReason:
         executionPlan.kind === 'device-unrouted' ? executionPlan.reason : undefined,
@@ -881,7 +880,9 @@ export const discoverTools = async (
           enabled.includes(LobeActivatorIdentifier) &&
           discovery.manifestMap[CredsIdentifier]?.type === 'builtin'))
     ) {
-      credentialFactsPromise = readCredentialFacts(deps);
+      credentialFactsPromise = timePart('tool_discovery credentials', () =>
+        readCredentialFacts(deps),
+      );
     }
 
     Object.assign(toolManifestMap, discovery.manifestMap);
@@ -1033,7 +1034,7 @@ export const discoverTools = async (
     credentialFactsPromise,
     implicitBuiltinSkillIds:
       !disableTools && !exclusivePluginIds && !isGoalTurn && !evalConnectorSnapshots && !shareGate
-        ? getImplicitBuiltinSkillIds(agentConfig.createdAt, agentConfig.chatConfig)
+        ? getDefaultBuiltinSkillIds(agentConfig.chatConfig)
         : [],
     hasEnabledKnowledgeBases,
     lobehubSkillManifests,

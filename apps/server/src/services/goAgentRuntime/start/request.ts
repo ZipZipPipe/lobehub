@@ -5,6 +5,7 @@ import type {
   ApprovalSchema,
   CompressionSchema,
   DeviceSchema,
+  SourceCheckSchema,
 } from '@lobechat/proto/agent-runtime/input';
 import { type Plan, PlanSchema } from '@lobechat/proto/agent-runtime/signal';
 import {
@@ -14,6 +15,7 @@ import {
   type StartRequest,
   StartRequestSchema,
 } from '@lobechat/proto/agent-runtime/turn';
+import type { RunEngineNote } from '@lobechat/types';
 
 import type { LobeChatDatabase } from '@/database/type';
 import { ServerCompressionTransport } from '@/server/modules/AgentRuntime/adapters/ServerCompressionTransport';
@@ -26,6 +28,7 @@ import {
   REMOTE_DEVICE_TOOL_IDENTIFIERS,
 } from '@/server/services/aiAgent/deviceToolRegistry';
 import type { InternalExecAgentParams } from '@/server/services/aiAgent/types';
+import { timePart } from '@/server/utils/workTimings';
 
 import { sealToolRun, toolRunFacts, withoutConnection } from '../host/runtime';
 import { hasServerHook } from '../hostHooks';
@@ -55,6 +58,8 @@ export const callerHooks = ({
 /** Where a turn belongs, as its rows were written. */
 export interface TurnPlace {
   branchId: string;
+  /** Why this engine has the turn. Only logged. */
+  engineNote?: RunEngineNote;
   generation: number;
   historyRev: number;
   /** The parent's tool call a child answers. */
@@ -85,6 +90,8 @@ export interface RequestInput {
   run: CollectedRun;
   /** Snapshots only this server's own store has. */
   snapshots: Record<string, string>;
+  /** Who judges what the turn may still read, if not this server alone. */
+  sourceCheck?: MessageInitShape<typeof SourceCheckSchema>;
 }
 
 const milliseconds = (value: number | undefined) => BigInt(Math.ceil(value ?? 0));
@@ -107,6 +114,11 @@ export function scopeOf({ origin, principal }: AgentState, place: TurnPlace) {
   return {
     agentId: origin.agentId,
     branchId: place.branchId,
+    engineNote: place.engineNote && {
+      by: place.engineNote.by,
+      share: place.engineNote.share,
+      percent: place.engineNote.percent,
+    },
     generation: BigInt(place.generation),
     groupId: origin.groupId ?? undefined,
     historyRev: BigInt(place.historyRev),
@@ -117,6 +129,8 @@ export function scopeOf({ origin, principal }: AgentState, place: TurnPlace) {
     trigger: origin.trigger ?? '',
     userId: origin.userId,
     visitor: visitor && {
+      agentId: visitor.agentId,
+      allowReadMemory: !!visitor.allowReadMemory,
       canUseDevice: mayUseOwnComputers(visitor),
       shareId: visitor.shareId,
       userId: visitor.visitorUserId,
@@ -215,11 +229,15 @@ async function materialsOf({ db, deployment, hookTypes, run }: Omit<ContextReque
   const { provider } = state.modelRuntimeConfig!;
   const facts = toolRunFacts(state);
   const [apiMode, policy] = await Promise.all([
-    resolveProviderResponseApiMode(db, owner.userId, provider, owner.workspaceId),
-    buildPolicy(
-      { ...owner, topicId: state.origin?.topicId, trigger: state.origin?.trigger },
-      facts,
-      mentionedIds(state.messages),
+    timePart('apiMode', () =>
+      resolveProviderResponseApiMode(db, owner.userId, provider, owner.workspaceId),
+    ),
+    timePart('policy', () =>
+      buildPolicy(
+        { ...owner, topicId: state.origin?.topicId, trigger: state.origin?.trigger },
+        facts,
+        mentionedIds(state.messages),
+      ),
     ),
   ]);
   const materials = buildMaterials({
@@ -235,10 +253,13 @@ async function materialsOf({ db, deployment, hookTypes, run }: Omit<ContextReque
   };
 }
 
-const contextOf = async ({ snapshots, ...input }: ContextRequest) => ({
-  firstMessagesJson: JSON.stringify(input.run.built.processedMessages),
+const contextOf = async ({ snapshots, sourceCheck, ...input }: ContextRequest) => ({
+  ...(input.run.assembled
+    ? { firstMessagesJson: JSON.stringify(input.run.built.processedMessages) }
+    : { fresh: true }),
   materialsJson: JSON.stringify(await materialsOf(input)),
   snapshotsJson: snapshots,
+  sourceCheck,
 });
 
 const compressionOf = async (
@@ -249,6 +270,8 @@ const compressionOf = async (
   const summarizer = await new ServerCompressionTransport(db, userId, workspaceId).resolveModel();
   return {
     enabled: state.world?.agent?.chatConfig?.enableContextCompression ?? true,
+    // The route names what serves it.
+    summaryModel: summarizer?.model,
     summaryRoute: summarizer && (await routeOf(db, state, summarizer)),
   };
 };
@@ -283,6 +306,7 @@ export async function buildPlan({
       input: facts,
       ...(overheard.length > 0 && { overheard }),
     }),
+    maxLlmCalls: state.maxLlmCalls ?? 0,
     maxSteps: state.maxSteps ?? 0,
     resultMaxLength: state.world?.agent?.chatConfig?.toolResultMaxLength ?? 0,
     route,
@@ -303,13 +327,13 @@ export async function buildPlan({
 export async function buildStartRequest(input: RequestInput): Promise<StartRequest> {
   const { cause, db, hookTypes, limits, place, run } = input;
   const { state } = run;
-  const { maxSteps, operationId: turnId, origin, world } = state;
+  const { maxLlmCalls, maxSteps, operationId: turnId, origin, world } = state;
 
   const [context, route, compression, toolset] = await Promise.all([
-    contextOf(input),
-    routeOf(db, state, mainModel(run)),
-    compressionOf(db, state),
-    toolsetOf(db, state),
+    timePart('materials', () => contextOf(input)),
+    timePart('route', () => routeOf(db, state, mainModel(run))),
+    timePart('compression', () => compressionOf(db, state)),
+    timePart('toolset', () => toolsetOf(db, state)),
   ]);
 
   return create(StartRequestSchema, {
@@ -329,6 +353,7 @@ export async function buildStartRequest(input: RequestInput): Promise<StartReque
     },
     limits: {
       deadlineMs: milliseconds(limits?.deadlineMs),
+      maxLlmCalls: maxLlmCalls ?? 0,
       maxSteps: maxSteps ?? 0,
       resultMaxLength: world?.agent?.chatConfig?.toolResultMaxLength ?? 0,
       stopMs: milliseconds(limits?.stopMs),

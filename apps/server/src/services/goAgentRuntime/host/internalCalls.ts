@@ -4,6 +4,7 @@ import { nanoid } from '@lobechat/utils';
 import { decodeJwt } from 'jose';
 import { z } from 'zod';
 
+import { AgentModel } from '@/database/models/agent';
 import { MessageModel } from '@/database/models/message';
 import type { LobeChatDatabase } from '@/database/type';
 import { fileEnv } from '@/envs/file';
@@ -15,15 +16,20 @@ import {
   heldAgentDocuments,
   revokedContextSources,
 } from '@/server/services/contextReplay';
+import { narrowLegacyDocumentSources } from '@/server/services/contextReplay/legacySources';
 import { archiveToolResultIfNeeded } from '@/server/services/toolExecution/archiveToolResult';
+import { mayPostToChannels } from '@/server/services/toolExecution/channelPostAccess';
 import {
   resolveLhServerUrl,
   signDeviceRunToken,
 } from '@/server/services/toolExecution/preprocessLhCommand';
 import { uploadDeviceImageRead } from '@/server/services/toolExecution/serverRuntimes/deviceImageRead';
 import { resolveContentWorkspaceId } from '@/server/services/toolExecution/serverRuntimes/resolveWorkspaceScope';
+import { turnLog } from '@/server/utils/goAgentRuntimeLog';
 
-import type { HostOperation } from './operation';
+import { snapshotStore } from '../start/snapshots';
+import { turnClient } from '../turn/client';
+import { documentsAgentOf, type HostOperation } from './operation';
 import type { ContextLook, LookAgain, MergeMaterials } from './refresh';
 import type { ToolRunFacts, ToolStepFacts } from './runtime';
 import { SealError } from './seal';
@@ -32,6 +38,7 @@ const ANCHOR_USER_MESSAGE = 'anchor_user_message';
 const CHECK_SOURCES = 'check_context_sources';
 const FIND_DELETED_SOURCES = 'find_deleted_sources';
 const FIND_HELD_DOCUMENTS = 'find_held_documents';
+const FIND_UNUSED_SOURCES = 'find_unused_document_sources';
 const LOOK_AGAIN = 'look_again';
 const REFRESH_MATERIALS = 'refresh_materials';
 const SIGN_DEVICE_RUN = 'sign_device_run';
@@ -47,6 +54,7 @@ export const isUnkept = ({ apiName, internal }: { apiName: string; internal: boo
     CHECK_SOURCES,
     FIND_DELETED_SOURCES,
     FIND_HELD_DOCUMENTS,
+    FIND_UNUSED_SOURCES,
     LOOK_AGAIN,
     REFRESH_MATERIALS,
     SIGN_DEVICE_RUN,
@@ -114,13 +122,34 @@ const contentWorkspace = (db: LobeChatDatabase, { agentId, workspaceId }: HostOp
     workspaceId: workspaceId ?? undefined,
   });
 
-/** What `lh` signs in with in a command on the device. A visitor gets no token. */
-async function signDeviceRun({ db, operation, request, run }: UnkeptCall) {
+/**
+ * Whether a private agent answers a colleague as its owner, as `ServerToolTransport` finds it out for
+ * the tools that run here. It also goes on as for the owner when this cannot be read.
+ */
+async function answersSomeoneElse({ db, operation }: UnkeptCall) {
+  const { agentId, topicId, userId, workspaceId } = operation;
+  if (!agentId) return false;
+  try {
+    const model = new AgentModel(db, userId, workspaceId ?? undefined);
+    return (await model.getRunAgentAccess(agentId, topicId)).answersSomeoneElse;
+  } catch (error) {
+    turnLog.warn('could not read whom the agent answers', { error, operationId: operation.id });
+    return false;
+  }
+}
+
+/**
+ * What `lh` signs in with in a command on the device. There is no token for a visitor, nor when a
+ * private agent answers a colleague as its owner.
+ */
+async function signDeviceRun(call: UnkeptCall) {
+  const { db, operation, request, run } = call;
   const { deviceId } = signArguments.parse(JSON.parse(request.argumentsJson));
   const token = await signDeviceRunToken({
+    channelPost: mayPostToChannels(run.principal?.actor?.bot),
     deviceId,
     operationId: operation.id,
-    shareVisitor: !!run.principal?.actor?.shareVisitor,
+    shareVisitor: !!run.principal?.actor?.shareVisitor || (await answersSomeoneElse(call)),
     userId: operation.userId,
     workspaceId: await contentWorkspace(db, operation),
   });
@@ -210,6 +239,9 @@ export function answerUnkept(services: UnkeptServices, unkept: Omit<InternalCall
     case FIND_HELD_DOCUMENTS: {
       return findHeldDocuments(call);
     }
+    case FIND_UNUSED_SOURCES: {
+      return findUnusedSources(services, call);
+    }
     case LOOK_AGAIN: {
       return lookAround(services, call);
     }
@@ -226,7 +258,7 @@ export function answerUnkept(services: UnkeptServices, unkept: Omit<InternalCall
 }
 
 const documentAccess = ({ db, operation, run }: UnkeptCall) => ({
-  agentId: operation.appContext?.editingAgentId ?? operation.agentId ?? undefined,
+  agentId: documentsAgentOf(operation),
   db,
   shareVisitor: run.principal?.actor?.shareVisitor,
   topicId: operation.topicId ?? undefined,
@@ -256,6 +288,30 @@ async function findHeldDocuments(call: UnkeptCall) {
   const { ids } = idArguments.parse(JSON.parse(call.request.argumentsJson));
   const held = await heldAgentDocuments(documentAccess(call), ids);
   return { content: '', state: { held }, success: true };
+}
+
+/**
+ * Which documents the snapshots of these messages name as sources although no request can have shown
+ * them. The engine takes them out of the ones it stores, see `narrowLegacyDocumentSources`. Without
+ * `unused` that cannot be told, and the lists stay as they are.
+ */
+async function findUnusedSources({ deployment }: UnkeptServices, call: UnkeptCall) {
+  const { ids } = idArguments.parse(JSON.parse(call.request.argumentsJson));
+  const { store } = snapshotStore(turnClient(deployment));
+  const { snapshots, storeFailed } = await store.getMany(call.operation.userId, ids);
+  const narrowed = await narrowLegacyDocumentSources(documentAccess(call), snapshots, {
+    replace: storeFailed ? undefined : store.replace,
+  });
+  const unused = new Set<string>();
+  for (const [id, { sourceIds }] of Object.entries(snapshots)) {
+    const kept = new Set(narrowed[id].sourceIds);
+    for (const source of sourceIds) if (!kept.has(source)) unused.add(source);
+  }
+  return {
+    content: '',
+    state: narrowed === snapshots ? {} : { unused: [...unused] },
+    success: true,
+  };
 }
 
 export async function runInternalCall({ db, operation, request, run, step }: InternalCall) {

@@ -52,10 +52,26 @@ func (p *pipe) End(ctx context.Context, id string, event json.RawMessage) error 
 	p.w.mu.Lock()
 	p.w.ends++
 	p.w.mu.Unlock()
-	return p.Publish(ctx, id, event)
+	return p.publish(ctx, id, event)
 }
 
-func (p *pipe) Publish(_ context.Context, id string, event json.RawMessage) error {
+func (p *pipe) Send(ctx context.Context, _ time.Duration, events []agentgateway.Event, taken func() bool) error {
+	for _, event := range events {
+		put := p.publish
+		if event.End {
+			put = p.End
+		}
+		if err := put(ctx, event.ID, event.Body); err != nil {
+			return err
+		}
+		if !taken() {
+			break
+		}
+	}
+	return nil
+}
+
+func (p *pipe) publish(_ context.Context, id string, event json.RawMessage) error {
 	w := p.w
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -175,6 +191,49 @@ func TestTextFromADeviceNamesItsCall(t *testing.T) {
 	same(t, got, `["op:0:x:1"]`, `["op:0:x:1"]`, `["op:0:x:1"]`, `[null]`)
 }
 
+// A worker can have a turn again before it let go of it.
+func TestATurnThatComesBackReplacesItsView(t *testing.T) {
+	t.Parallel()
+	w := newWindow()
+	h := New(Config{Open: w.open, Route: route, Pause: time.Millisecond})
+	h.Show("op", claimed(scope()))
+	h.Show("op", piece("text", "a"))
+	h.Show("op", claimed(scope()))
+	h.Show("op", engine.Update{Kind: "left"})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	h.Close(ctx)
+	if ctx.Err() != nil {
+		t.Error("the view before is never closed")
+	}
+}
+
+// Clients order the news by it. Text that had to queue is no newer for that.
+func TestTextIsOfTheMomentItCame(t *testing.T) {
+	t.Parallel()
+	w := newWindow()
+	w.away = 1
+	h := New(Config{Open: w.open, Route: route})
+	h.Show("op", claimed(scope()))
+	h.Show("op", piece("text", "a"))
+	time.Sleep(20 * time.Millisecond)
+	joined := time.Now().UnixMilli()
+	h.Show("op", piece("text", "b"))
+	time.Sleep(20 * time.Millisecond)
+	h.Show("op", engine.Update{Kind: "step_complete", Data: js.Obj("phase", "model_wait")})
+	h.Show("op", engine.Update{Kind: "left"})
+	h.Close(t.Context())
+	same(t, w.lines(false), "text ab@0", "step_complete")
+	at := map[string]float64{}
+	for _, body := range w.bodies {
+		event := js.AsObject(must(js.Parse(string(body))))
+		at[js.AsString(event.Get("type"))] = event.Get("timestamp").(float64)
+	}
+	if text := at["stream_chunk"]; text < float64(joined) || text >= at["step_complete"] {
+		t.Fatal(joined, at)
+	}
+}
+
 func must(value any, err error) any {
 	if err != nil {
 		panic(err)
@@ -199,7 +258,9 @@ func TestTurnIsShownInOrder(t *testing.T) {
 			}
 			got := strings.Join(w.lines(false), "|")
 			// How the text is cut depends on the time.
-			got = strings.NewReplacer("text hé@0|text llo@3", "text héllo@0").Replace(got)
+			got = strings.NewReplacer(
+				"text hé@0|text llo@3", "text héllo@0", "text hél@0|text lo@4", "text héllo@0", "text hé@0|text l@3|text lo@4", "text héllo@0",
+			).Replace(got)
 			if want := "stream_start|text héllo@0|reasoning hm|text !@6|stream_end|" + ending0; got != want {
 				t.Fatalf("got  %s\nwant %s", got, want)
 			}
@@ -223,8 +284,34 @@ func TestChangesAreNumberedForEachAudience(t *testing.T) {
 	same(t, w.lines(true),
 		`workspace 1 turn.updated {"status":"running"}`,
 		`owner 1 turn.updated {"status":"running","turnId":"op","operationId":"op","generation":3,"assistantMessageId":"a1"}`,
-		`workspace 2 turn.updated {"status":"waiting"}`,
-		`owner 2 turn.updated {"status":"waiting","turnId":"op","operationId":"op","generation":3,"assistantMessageId":"a1"}`)
+		`workspace 2 turn.updated {"status":"waiting","reason":"waiting_for_human"}`,
+		`owner 2 turn.updated {"status":"waiting","turnId":"op","operationId":"op","generation":3,"assistantMessageId":"a1","reason":"waiting_for_human"}`)
+}
+
+// The gateway tells clients from before this engine to stop while a person has to answer.
+func TestSaysWhatATurnWaitsForUntilItGoesOn(t *testing.T) {
+	t.Parallel()
+	for _, visitor := range []bool{false, true} {
+		s := scope()
+		if visitor {
+			s.Visitor = &agentruntimev1.Visitor{}
+		}
+		w := newWindow()
+		h := New(Config{Open: w.open, Route: route})
+		h.Show("op", claimed(s))
+		for _, reason := range []string{"waiting_for_human", "waiting_for_async_tool"} {
+			h.Show("op", engine.Update{Kind: "parked", Data: js.Obj("status", reason)})
+			h.Show("op", engine.Update{Kind: "resumed"})
+		}
+		h.Show("op", engine.Update{Kind: "left"})
+		h.Close(t.Context())
+		var reasons []string
+		for _, line := range w.lines(true) {
+			_, reason, _ := strings.Cut(line, `"reason":"`)
+			reasons = append(reasons, strings.TrimSuffix(reason, `"}`))
+		}
+		same(t, reasons, "", "waiting_for_human", "", "waiting_for_async_tool", "")
+	}
 }
 
 // A browser that is connected already learns of the calls it may run, and
@@ -424,6 +511,48 @@ func TestRead(t *testing.T) {
 	h.Show("op", engine.Update{Kind: "left"})
 }
 
+// A window that joins while the model is silent has to say so, and one that
+// joins later must not.
+func TestReadWhileAModelIsSlow(t *testing.T) {
+	t.Parallel()
+	w := newWindow()
+	h := New(Config{Open: w.open, Route: route})
+	h.Show("op", claimed(scope()))
+	h.Show("op", engine.Update{Kind: "stream_start", Answer: "a1", Call: "c1", Data: js.Obj("model", "m", "provider", "p")})
+	since := float64(time.Now().Add(-3 * time.Minute).UnixMilli())
+	says := func(state string) {
+		h.Show("op", engine.Update{Kind: "step_complete", Answer: "a1", Call: "c1", Data: js.Obj("phase", "model_wait", "modelWait",
+			js.Obj("at", since+120_000, "elapsedMs", 120_000.0, "llmCallId", "c1", "since", since, "state", state))})
+	}
+	read := func(who string) *js.Object {
+		value, _ := js.Parse(h.Read("op", who, 0).GetViewJson())
+		return js.AsObject(js.AsObject(value).Get("modelWait"))
+	}
+	for _, over := range []string{"resumed", "ended"} {
+		says("stream_idle")
+		for _, who := range []string{"owner", "visitor"} {
+			got := read(who)
+			if lasted, _ := got.Get("elapsedMs").(float64); got.Get("state") != "stream_idle" || got.Get("since") != since || lasted < 180_000 || lasted > 200_000 {
+				t.Fatalf("%s: %s", who, js.Stringify(got))
+			}
+		}
+		says(over)
+		if got := read("owner"); got != nil {
+			t.Fatalf("%s", js.Stringify(got))
+		}
+	}
+	says("stream_idle")
+	h.Show("op", engine.Update{Kind: "stream_start", Answer: "a1", Call: "c2", Data: js.Obj()})
+	if got := read("owner"); got != nil {
+		t.Fatalf("%s", js.Stringify(got))
+	}
+	h.Show("op", engine.Update{Kind: "left"})
+	h.Close(t.Context())
+	if sent := strings.Join(w.lines(false), "\n"); strings.Count(sent, "step_complete") != 5 {
+		t.Fatal(sent)
+	}
+}
+
 // The worker before this one had opened a call. It is there until its result.
 func TestReadAfterATakeover(t *testing.T) {
 	t.Parallel()
@@ -462,6 +591,38 @@ func TestReadTimesDoNotChange(t *testing.T) {
 	if call := view.GetLlmCalls()[0]; call.GetState() != "sent" || call.GetFirstTokenAtMs() != 0 || call.GetFinishedAtMs() != 0 {
 		t.Fatal("a view that was read before has", call)
 	}
+}
+
+func TestStreamRetryClearsPartialState(t *testing.T) {
+	t.Parallel()
+	w := newWindow()
+	h := New(Config{Open: w.open, Route: route})
+	h.Show("op", claimed(scope()))
+	h.Show("op", engine.Update{Kind: "stream_start", Answer: "a1", Call: "c1", Data: js.Obj("model", "m", "provider", "lobehub")})
+	h.Show("op", piece("reasoning", "half thought"))
+	h.Show("op", piece("text", "half text"))
+	h.Show("op", piece("tool_calls", []any{js.Obj("id", "t1")}))
+	h.Show("op", engine.Update{Kind: "stream_retry", Answer: "a1", Call: "c1", Data: js.Obj("attempt", 2.0, "delayMs", 1000.0, "errorType", "ProviderStreamInterrupted", "maxAttempts", 4.0)})
+
+	view := h.Read("op", "owner", 0)
+	if view == nil {
+		t.Fatal("expected view after stream_retry")
+	}
+	var shown struct {
+		Text         string `json:"text"`
+		Reasoning    string `json:"reasoning"`
+		ToolsCalling []any  `json:"toolsCalling"`
+	}
+	if err := json.Unmarshal([]byte(view.GetViewJson()), &shown); err != nil {
+		t.Fatal(err)
+	}
+	if shown.Text != "" || shown.Reasoning != "" || len(shown.ToolsCalling) != 0 {
+		t.Fatalf("expected cleared stream state on retry, got %+v", shown)
+	}
+	if len(view.GetLlmCalls()) != 1 || view.GetLlmCalls()[0].GetState() != "failed" {
+		t.Fatalf("expected failed call timing, got %+v", view.GetLlmCalls())
+	}
+	h.Show("op", engine.Update{Kind: "left"})
 }
 
 // The route of a start is a placeholder. What counts is where the gateway is

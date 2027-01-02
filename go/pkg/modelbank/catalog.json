@@ -1458,6 +1458,7 @@
 {"providerId":"qwen","id":"pixverse/pixverse-v5.6-kf2v","pricing":{"currency":"CNY","units":[{"name":"videoGeneration","rate":0.53,"strategy":"fixed","unit":"second"}]}},
 {"providerId":"qwen","id":"pixverse/pixverse-c1-r2v","pricing":{"currency":"CNY","units":[{"name":"videoGeneration","rate":0.39,"strategy":"fixed","unit":"second"}]}},
 {"providerId":"qwen","id":"pixverse/pixverse-v5.6-r2v","pricing":{"currency":"CNY","units":[{"name":"videoGeneration","rate":0.53,"strategy":"fixed","unit":"second"}]}},
+{"providerId":"qwen","id":"qwen3-tts-1.7b","pricing":{"currency":"USD","units":[{"name":"textInput","rate":25,"strategy":"fixed","unit":"millionCharacters"}]}},
 {"providerId":"replicate","id":"black-forest-labs/flux-1.1-pro","pricing":{"units":[{"name":"imageGeneration","rate":0.04,"strategy":"fixed","unit":"image"}]}},
 {"providerId":"replicate","id":"black-forest-labs/flux-schnell","pricing":{"units":[{"name":"imageGeneration","rate":0.003,"strategy":"fixed","unit":"image"}]}},
 {"providerId":"replicate","id":"black-forest-labs/flux-dev","pricing":{"units":[{"name":"imageGeneration","rate":0.025,"strategy":"fixed","unit":"image"}]}},

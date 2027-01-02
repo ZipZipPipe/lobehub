@@ -85,9 +85,7 @@ func (c *conversion) copilotRequest(payload *js.Object) (*Request, error) {
 		}
 		body.Set("text", text).Set("input", input).Set("model", model).Set("stream", stream)
 		if tools, ok := js.AsArray(rest.Get("tools")); ok {
-			body.Set("tools", mapObjects(tools, func(tool *js.Object) *js.Object {
-				return js.Obj("type", tool.Get("type")).Assign(js.AsObject(tool.Get("function")))
-			}))
+			body.Set("tools", mapObjects(tools, responsesTool))
 		}
 		r.reasoningScope = c.signatureScope("reasoning", model, "responses")
 		r.open = (*modelStream).openResponses
@@ -158,7 +156,7 @@ func (c *conversion) copilotClaude(r *reading, rest *js.Object, model string, st
 	if js.Truthy(rest.Get("dropMismatchedThinking")) && dropMismatched(body) {
 		headers.set("anthropic-beta", c.withBetas("", betaHeader(c.requestHeaders), thinkingBindingBeta))
 	}
-	r.pricing = c.catalog().Pricing("githubcopilot", model)
+	r.price = c.price("githubcopilot", model)
 	r.untimed, r.unreachable, r.open = false, unreachableMessages, (*modelStream).openMessages
 	return c.copilotSend(AnthropicClient, "/v1/messages", headers, body.Set("stream", stream).Set("metadata", metadata), r), nil
 }

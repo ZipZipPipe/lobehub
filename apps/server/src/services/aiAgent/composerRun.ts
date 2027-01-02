@@ -1,6 +1,7 @@
 import { RequestTrigger } from '@lobechat/types';
 import { TRPCError } from '@trpc/server';
 
+import { claimRunContinuation, claimRunRetry } from '@/business/server/agent-run/runHandover';
 import { TopicModel } from '@/database/models/topic';
 import type { LobeChatDatabase } from '@/database/type';
 import { createTaskRunHooks } from '@/server/services/task/runHooks';
@@ -25,7 +26,6 @@ export type ComposerRunRequest = Pick<
   | 'agentSender'
   | 'appContext'
   | 'autoStart'
-  | 'clientCapabilities'
   | 'clientIds'
   | 'clientProtocol'
   | 'commandId'
@@ -37,6 +37,8 @@ export type ComposerRunRequest = Pick<
   | 'includeFinalState'
   | 'llmExecutor'
   | 'localDeviceId'
+  | 'maxLlmCalls'
+  | 'maxSteps'
   | 'mentionedAgents'
   | 'model'
   | 'openedByTopicId'
@@ -139,8 +141,10 @@ export const startComposerRun = async (ctx: ComposerRunContext, input: ComposerR
   // Recorded on the operation-created boundary and acted on once the
   // dispatch has returned.
   let reopenOutcome: TopicRunReopenOutcome | undefined;
+  // Claimed last, so nothing above can fail while it is held.
+  const handover = await claimHandover(ctx, input);
 
-  const result = await ctx.aiAgentService.execAgent({
+  const params: InternalExecAgentParams = {
     acceptsArtboardWorks: input.acceptsArtboardWorks,
     additionalContexts: input.additionalContexts,
     acceptsFileWorks: input.acceptsFileWorks,
@@ -151,7 +155,6 @@ export const startComposerRun = async (ctx: ComposerRunContext, input: ComposerR
     appContext,
     oauthClientId: ctx.oauthClientId,
     autoStart: input.autoStart,
-    ...(input.clientCapabilities && { clientCapabilities: input.clientCapabilities }),
     clientIds: input.clientIds,
     ...(input.commandId && { commandId: input.commandId }),
     ...(input.historyRev !== undefined && { historyRev: input.historyRev }),
@@ -176,31 +179,40 @@ export const startComposerRun = async (ctx: ComposerRunContext, input: ComposerR
     localDeviceId: input.localDeviceId,
     sourceDeviceId: input.sourceDeviceId,
     existingMessageIds: input.existingMessageIds,
-    ...(topicRun && {
-      hooks: createTaskRunHooks({
-        db: ctx.db,
-        taskId: topicRun.taskId,
-        taskIdentifier: topicRun.taskIdentifier,
-        trigger: 'manual',
-        // The Task's creator, not the caller: the completion callback
-        // resolves the workspace from `tasks.createdByUserId`, so passing a
-        // workspace member would make that lookup miss and strand the run.
-        userId: topicRun.ownerUserId,
-        workspaceId: ctx.workspaceId ?? undefined,
-      }),
+    ...((topicRun || handover) && {
+      hooks: [
+        ...(topicRun
+          ? createTaskRunHooks({
+              db: ctx.db,
+              taskId: topicRun.taskId,
+              taskIdentifier: topicRun.taskIdentifier,
+              trigger: 'manual',
+              // The Task's creator, not the caller: the completion callback
+              // resolves the workspace from `tasks.createdByUserId`, so passing a
+              // workspace member would make that lookup miss and strand the run.
+              userId: topicRun.ownerUserId,
+              workspaceId: ctx.workspaceId ?? undefined,
+            })
+          : []),
+        ...(handover?.hooks ?? []),
+      ],
       // Before the run's first step, so a short run can never finish — and
       // have its own completion hook settle the row — ahead of the reopen.
       onOperationCreated: async (operationId) => {
-        reopenOutcome = await topicRunService
-          .reopen({ link: topicRun, operationId })
-          .catch((error) => {
-            console.error('[startComposerRun] failed to reopen the task run: %O', error);
-            return 'refused' as const;
-          });
+        if (topicRun)
+          reopenOutcome = await topicRunService
+            .reopen({ link: topicRun, operationId })
+            .catch((error) => {
+              console.error('[startComposerRun] failed to reopen the task run: %O', error);
+              return 'refused' as const;
+            });
+        await handover?.onOperationCreated(operationId);
       },
     }),
     extensions: input.extensions,
     fileIds: input.fileIds,
+    ...(input.maxLlmCalls !== undefined && { maxLlmCalls: input.maxLlmCalls }),
+    ...(input.maxSteps !== undefined && { maxSteps: input.maxSteps }),
     mentionedAgents: input.mentionedAgents,
     model: newTopicModel?.model,
     openedByTopicId: input.openedByTopicId,
@@ -231,7 +243,15 @@ export const startComposerRun = async (ctx: ComposerRunContext, input: ComposerR
     userAgent: ctx.userAgent,
     userInterventionConfig: input.userInterventionConfig,
     userMessage: input.userMessage,
-  });
+  };
+  let result: Awaited<ReturnType<AiAgentService['execAgent']>>;
+  try {
+    result = await ctx.aiAgentService.execAgent(params);
+  } catch (error) {
+    await handover?.onStartSettled({ success: false });
+    throw error;
+  }
+  const outcome = await handover?.onStartSettled({ success: result.success });
   // The run was dispatched but it did not take the Task's run row over. Two
   // ways that happens: the Task was retired while the run was starting (the
   // write failed or there is no row to keep honest), or a concurrent send on
@@ -244,14 +264,7 @@ export const startComposerRun = async (ctx: ComposerRunContext, input: ComposerR
   // run it dispatched under the same race.
   if (reopenOutcome === 'refused' || reopenOutcome === 'already-running') {
     const lostTheRow = reopenOutcome === 'already-running';
-    const stop = await ctx.aiAgentService
-      .interruptTask({ operationId: result.operationId })
-      .catch((error) => {
-        console.error('[startComposerRun] failed to stop the orphaned task run: %O', error);
-        return undefined;
-      });
-    // Same confirmation gate as `TaskService.interruptTaskOperation`.
-    const stopped = !!stop?.success && stop.deviceCancellationConfirmed !== false;
+    const stopped = await stopOrphan(ctx, result.operationId);
     throw new TRPCError({
       code: stopped ? 'CONFLICT' : 'INTERNAL_SERVER_ERROR',
       message: stopped
@@ -261,6 +274,44 @@ export const startComposerRun = async (ctx: ComposerRunContext, input: ComposerR
         : `This task run could not be recorded while it was starting, and stopping it (operation ${result.operationId}) could not be confirmed.`,
     });
   }
+  // What the run was started for went elsewhere while it started. Stopped like the above.
+  if (outcome) {
+    const stopped = await stopOrphan(ctx, result.operationId);
+    throw new TRPCError({
+      code: stopped ? 'CONFLICT' : 'INTERNAL_SERVER_ERROR',
+      message: stopped
+        ? outcome.refused
+        : `What this run was started for no longer waits for it, and stopping it (operation ${result.operationId}) could not be confirmed.`,
+    });
+  }
 
   return result;
+};
+
+/** Stops a run that lost what it was started for; whether nothing of it is left at work. */
+const stopOrphan = async (ctx: ComposerRunContext, operationId: string) => {
+  const stop = await ctx.aiAgentService.interruptTask({ operationId }).catch((error) => {
+    console.error('[startComposerRun] failed to stop an orphaned run: %O', error);
+    return undefined;
+  });
+  // Same confirmation gate as `TaskService.interruptTaskOperation`.
+  return !!stop?.success && stop.deviceCancellationConfirmed !== false;
+};
+
+/** What waits outside the topic for the answer of this run, if anything does. */
+const claimHandover = async (ctx: ComposerRunContext, input: ComposerRunRequest) => {
+  const { appContext, commandId, parentMessageId, replacesOperationId } = input;
+  const topicId = appContext?.topicId;
+  if (!topicId || !parentMessageId || appContext.threadId) return;
+  const scope = {
+    db: ctx.db,
+    topicId,
+    userId: ctx.userId,
+    workspaceId: ctx.workspaceId ?? undefined,
+  };
+  if (input.resumeApproval || input.resumeApprovals || input.resumeToolResult)
+    return replacesOperationId
+      ? claimRunContinuation({ ...scope, sourceOperationId: replacesOperationId })
+      : undefined;
+  return claimRunRetry({ ...scope, commandId, parentMessageId });
 };

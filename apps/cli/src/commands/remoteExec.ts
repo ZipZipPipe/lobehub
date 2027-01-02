@@ -2,10 +2,10 @@ import type { Command } from 'commander';
 
 import { resolveToken } from '../auth/resolveToken';
 import { resolveCachedDeviceTarget, warmDeviceTargetCache } from '../device/cachedTarget';
-import { runRemoteDeviceExec } from '../device/execRelay';
-import { resolveExecRunContext } from '../device/execRunContext';
-import { resolveExecToken } from '../device/execToken';
-import { describeDeviceGatewayFailure, resolveCliDeviceGateway } from '../device/gatewayEndpoint';
+import {
+  DEFAULT_AGENT_REMOTE_EXEC_TIMEOUT_SEC,
+  parseRemoteExecTimeoutMs,
+} from '../device/execTimeout';
 import { pooledRunRemoteDeviceExec } from '../device/rbepPool';
 import { log } from '../utils/logger';
 
@@ -14,6 +14,7 @@ export interface RemoteExecCliOptions {
   cwd?: string;
   env: string[];
   gateway?: string;
+  timeout?: string;
   tty?: boolean;
   workspace?: string;
 }
@@ -45,7 +46,8 @@ export function normalizeRemoteExecArgv(argv: string[]): string[] {
 
 /**
  * Registers the shared remote-execution flags (`--cwd`, `-e/--env`, `-t/--tty`,
- * `--no-tty`, `--no-agent-files`, `--gateway`, `--workspace`) on a Commander subcommand.
+ * `--no-tty`, `--no-agent-files`, `--timeout`, `--gateway`, `--workspace`) on a
+ * Commander subcommand.
  */
 export function addRemoteExecOptions(cmd: Command, workspaceDescription: string): Command {
   return cmd
@@ -62,8 +64,30 @@ export function addRemoteExecOptions(cmd: Command, workspaceDescription: string)
       '--no-agent-files',
       'Do not attach remote <device_agent_files> context to stderr (useful for scripted output)',
     )
+    .option(
+      '--timeout <seconds>',
+      `Maximum command runtime in seconds (0 disables; defaults to ${DEFAULT_AGENT_REMOTE_EXEC_TIMEOUT_SEC}s for non-TTY agent runs)`,
+    )
     .option('--gateway <url>', 'Device gateway URL override')
     .option('--workspace <id|slug>', workspaceDescription);
+}
+
+/**
+ * Parses `--timeout <seconds>` into milliseconds (`undefined` when omitted,
+ * `0` when explicitly disabled). On invalid input, logs an error, exits with
+ * code 2, and returns `null`.
+ */
+export function parseTimeoutOption(raw?: string): number | undefined | null {
+  if (raw === undefined) return undefined;
+  const parsed = parseRemoteExecTimeoutMs(raw);
+  if (parsed === null) {
+    log.error(
+      `Invalid --timeout value "${raw}" (expected a non-negative number of seconds, e.g. 60 or 0 to disable).`,
+    );
+    process.exit(2);
+    return null;
+  }
+  return parsed;
 }
 
 /**
@@ -94,62 +118,17 @@ export async function executeRemoteDeviceCommand(params: {
   cwd?: string;
   deviceId: string;
   env: Record<string, string>;
+  /** Opaque Brain-Hand ticket redeemed by the Hand device for run-scoped env + credentials. */
+  envTicket?: string;
   gateway?: string;
   /** Called once the device has answered, i.e. the id reached a live machine. */
   onConnected?: () => void;
+  timeoutMs?: number;
   tty?: boolean;
   workspaceId?: string;
 }): Promise<void> {
   const effectiveArgv = normalizeRemoteExecArgv(params.argv);
   const auth = await resolveToken({});
-  try {
-    const runContext = await resolveExecRunContext({
-      auth,
-      command: effectiveArgv.join(' '),
-      deviceId: params.deviceId,
-      env: params.env,
-      gatewayOverride: params.gateway,
-      workspaceId: params.workspaceId,
-    });
-    if (runContext) {
-      // Experimental agent-run delegation does not pool by user identity or
-      // reuse an exec ticket across runs. Ordinary exec stays unchanged.
-      const gateway = await resolveCliDeviceGateway({
-        ignoreManualUrl: true,
-        serverUrl: auth.serverUrl,
-      });
-      if (!gateway.ok)
-        throw new Error(describeDeviceGatewayFailure(gateway, auth.serverUrl).detail);
-      const token = await resolveExecToken(
-        auth,
-        {
-          deviceId: params.deviceId,
-          engine: gateway.endpoint.engine,
-          workspaceId: runContext.workspaceId,
-        },
-        { allowLegacyFallback: false, command: effectiveArgv.join(' ') },
-      );
-      const code = await runRemoteDeviceExec({
-        agentFiles: params.agentFiles,
-        argv: effectiveArgv,
-        cwd: params.cwd,
-        deviceId: params.deviceId,
-        env: runContext.env,
-        gatewayUrl: gateway.endpoint.url,
-        onConnected: params.onConnected,
-        token,
-        tty: params.tty,
-        workspaceId: runContext.workspaceId,
-      });
-      process.exit(code);
-      return;
-    }
-  } catch (err) {
-    log.error((err as Error).message);
-    process.exit(1);
-    return;
-  }
-
   const target = await resolveCachedDeviceTarget({
     auth,
     command: effectiveArgv.join(' '),
@@ -171,8 +150,10 @@ export async function executeRemoteDeviceCommand(params: {
       cwd: params.cwd,
       deviceId: params.deviceId,
       env: params.env,
+      ...(params.envTicket ? { envTicket: params.envTicket } : {}),
       gatewayUrl: target.gatewayUrl,
       onConnected: params.onConnected,
+      ...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
       token: target.token,
       tty: params.tty,
       workspaceId: params.workspaceId,

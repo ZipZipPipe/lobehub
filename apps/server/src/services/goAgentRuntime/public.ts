@@ -12,20 +12,32 @@ import {
   type VisitorDecisionParams,
 } from './turn/decide';
 import { isTurn } from './turn/identity';
-import { endLeftTurn } from './turn/leftTurn';
 import { turnServices } from './turn/services';
-import { stopForVisitor, stopTurn as stop } from './turn/stop';
+import { stopForVisitor, stopOrEnd } from './turn/stop';
 
 export {
   type HarnessActor,
   HarnessChangeError,
   type HarnessChangeRefusal,
+  readTopicHarness,
   setAgentHarness,
   type SetAgentHarnessResult,
-  upgradeTopicHarness,
-  type UpgradeTopicHarnessResult,
+  switchTopicHarness,
+  type TopicHarnessState,
 } from './harness';
-export { unsupportedRequest } from './start/support';
+export {
+  drawRound,
+  engineJudge,
+  nextEngineOf,
+  readHarnessSetting,
+  rolloutRound,
+} from './nextEngine';
+export {
+  newTopicHarness,
+  newTopicOutcome,
+  rolloutObstacle,
+  unsupportedRequest,
+} from './start/support';
 export { issueVisitorTicket } from './visitor';
 export { admitsNewTopics } from '@/server/modules/GoAgentRuntime/admission';
 export { requireGoAgentRuntimeDeployment } from '@/server/modules/GoAgentRuntime/configuration';
@@ -37,7 +49,15 @@ export const runsOnGo = (operationId: string) =>
 export const decideForVisitor = (db: LobeChatDatabase, params: VisitorDecisionParams) =>
   decideTurnForVisitor(turnServices(db), params);
 
-type Reservation = { shareId?: string; topicId: string };
+type Reservation = {
+  shareId?: string;
+  /**
+   * The turn was started in its topic by a person and answers a Channel all the same. It carries
+   * no dispatcher's mark (`readChannelRun`), so the caller must have checked that itself.
+   */
+  startedInTopic?: boolean;
+  topicId: string;
+};
 type StopCaller =
   | { kind: 'visitor'; actorId: string; shareId: string; topicId: string }
   | (Reservation & {
@@ -48,7 +68,7 @@ type StopCaller =
     });
 
 const matchesReservation = (operation: HostOperation, reservation: Reservation) =>
-  !!readChannelRun(operation.metadata) &&
+  (reservation.startedInTopic || !!readChannelRun(operation.metadata)) &&
   operation.topicId === reservation.topicId &&
   visitorOf(operation)?.shareId === reservation.shareId;
 
@@ -60,12 +80,10 @@ export async function stopTurn(db: LobeChatDatabase, turnId: string, caller: Sto
   const { channelId, holdsWriter, jobId } = caller;
   if (!matchesReservation(await findTurn(db, turnId), caller) || !(await holdsWriter(db)))
     throw turnNotFound();
-  if (readGoAgentRuntimeDeployment())
-    await stop(turnServices(db), turnId, {
-      actorId: `channel:${channelId}`,
-      signalId: `channel-stop:${jobId}:${turnId}`,
-    });
-  else await endLeftTurn(db, turnId);
+  await stopOrEnd(db, turnId, {
+    actorId: `channel:${channelId}`,
+    signalId: `channel-stop:${jobId}:${turnId}`,
+  });
   return { operationId: turnId, success: true };
 }
 

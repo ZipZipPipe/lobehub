@@ -1,4 +1,5 @@
 import { HETEROGENEOUS_AGENT_MODEL_IDS, runsExternalAgent } from '@lobechat/const';
+import { type HarnessRollout, rolloutChange, rolloutDraw } from '@lobechat/const/harness';
 import type { LobeAgentChatConfig } from '@lobechat/types';
 import { type SQL, sql } from 'drizzle-orm';
 
@@ -34,23 +35,34 @@ export const runsExternally = sql<boolean>`(
   or coalesce(${agents.model}, '') in ${[...HETEROGENEOUS_AGENT_MODEL_IDS]}
 )`;
 
+/** What an agent says about engines. `setHarnessMode` of `AgentModel` alone writes these. */
+const harnessFields = [
+  'allTopicsHarnessChange',
+  'harnessForAllTopics',
+  'newTopicHarness',
+  'newTopicHarnessChange',
+] as const;
+
 /** The engine of an agent is chosen for that agent. A copy of it starts without the choice. */
 export const withoutHarness = <T>(chatConfig: T): T => {
   if (!chatConfig || typeof chatConfig !== 'object') return chatConfig;
-  if (!('newTopicHarness' in chatConfig) && !('newTopicHarnessChange' in chatConfig))
-    return chatConfig;
+  if (!harnessFields.some((field) => field in chatConfig)) return chatConfig;
   const rest = { ...chatConfig } as Record<string, unknown>;
-  delete rest.newTopicHarness;
-  delete rest.newTopicHarnessChange;
+  for (const field of harnessFields) delete rest[field];
   return rest as T;
 };
 
 /**
  * The value to store when a config is written back: the engine chosen for the agent stays as
- * it is in the row, whatever the writer read or was sent. Only `setNewTopicHarness` changes it.
+ * it is in the row, whatever the writer read or was sent. Only `setHarnessMode` changes it.
  */
 export const keepStoredHarness = <T>(chatConfig: T): SQL<T> => {
-  const kept = sql`jsonb_strip_nulls(jsonb_build_object('newTopicHarness', ${agents.chatConfig}->'newTopicHarness', 'newTopicHarnessChange', ${agents.chatConfig}->'newTopicHarnessChange'))`;
+  const kept = sql`jsonb_strip_nulls(jsonb_build_object(${sql.join(
+    harnessFields.map(
+      (field) => sql`${sql.raw(`'${field}'`)}, ${agents.chatConfig}->${sql.raw(`'${field}'`)}`,
+    ),
+    sql`, `,
+  )}))`;
   return chatConfig
     ? sql<T>`${JSON.stringify(withoutHarness(chatConfig))}::jsonb || ${kept}`
     : // Clearing the config leaves NULL, unless an engine was chosen.
@@ -61,3 +73,31 @@ export const keepStoredHarness = <T>(chatConfig: T): SQL<T> => {
 export const bindsToGo = sql<boolean>`(
   coalesce(${agents.chatConfig}->>'newTopicHarness', '') = 'go-v1' and not ${runsExternally}
 )`;
+
+/**
+ * Whether a new topic of a joined `agents` row takes part in the rollout of the Go engine: nobody
+ * chose an engine for the agent, and that engine can run it. Never NULL.
+ */
+export const takesPartInRollout = sql<boolean>`(
+  ${agents.id} is not null
+  and not coalesce(jsonb_exists_any(${agents.chatConfig},
+    array['allTopicsHarnessChange', 'newTopicHarness', 'newTopicHarnessChange']), false)
+  and not ${runsExternally}
+  and not (
+    coalesce(${agents.agencyConfig}->>'enableGraphMode', ${agents.chatConfig}->>'enableGraphMode', '') = 'true'
+    and coalesce(${agents.agencyConfig}->>'graph', ${agents.chatConfig}->>'graph', '') <> ''
+  )
+)`;
+
+/**
+ * What a new topic may do about engines when it is created: `false` leaves it on the previous one,
+ * `true` lets it take the engine its agent is set to. The shares of the rollout also bring topics of
+ * agents that nobody chose for.
+ */
+export type FollowAgentEngine = boolean | HarnessRollout;
+
+/** What the rollout records in a new topic, when this one is drawn. */
+export const newTopicRollout = (follow: FollowAgentEngine | undefined, topicId: string) =>
+  typeof follow === 'object' && rolloutDraw(topicId) < follow['new-topics']
+    ? { harness: 'go-v1' as const, harnessUpgrade: rolloutChange('new-topics') }
+    : undefined;

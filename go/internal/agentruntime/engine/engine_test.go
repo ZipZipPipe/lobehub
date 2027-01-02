@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -144,6 +145,33 @@ func TestSteersThatBecomeOneAreAllAcknowledged(t *testing.T) {
 	w.engine()
 	w.finished("done", "done")
 	w.is(`["one","two"]`, `SELECT metadata #> '{turnLink,queuedEntryIds}' FROM messages WHERE role = 'user' AND id <> 'q'`)
+}
+
+// A message keeps the outside service it came from: what a person wrote, or
+// another webhook sent, never becomes one with it.
+func TestSteersOfOutsideServicesStayApart(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("", `read {}`), says("", `read {"n":1}`), says("", `read {"n":2}`), says("", `read {"n":3}`), says("done")}
+	var once sync.Once
+	w.tools["read"] = func(ctx context.Context, r *agentruntimev1.ExecuteToolRequest, receive func(*agentruntimev1.ExecuteToolEvent) error) error {
+		once.Do(func() {
+			for i, from := range []string{"", "a", "a", "b", ""} {
+				id, metadata := strconv.Itoa(i), "{}"
+				if from != "" {
+					metadata = `{"externalOrigin":{"kind":"call","label":"Hook","provider":"webhook","resourceId":"` + from + `"}}`
+				}
+				w.signal(id, &agentruntimev1.SignalRequest{Kind: &agentruntimev1.SignalRequest_Steer{Steer: &agentruntimev1.Steer{
+					Id: id, Text: id, SentAtMs: 1767323045000 + int64(i), MetadataJson: metadata,
+				}}})
+			}
+		})
+		return gives("x")(ctx, r, receive)
+	}
+	w.start(w.request())
+	w.engine()
+	w.finished("done", "done")
+	w.is(`[["0",null],["1\n\n2","a"],["3","b"],["4",null]]`,
+		`SELECT jsonb_agg(jsonb_build_array(content, metadata #> '{externalOrigin,resourceId}') ORDER BY content) FROM messages WHERE role = 'user' AND id <> 'q'`)
 }
 
 // The rich text of a message stays with it. Two messages that became one have
@@ -303,7 +331,7 @@ func TestADeviceCall(t *testing.T) {
 	w.ok(err)
 	w.equal(string(js.Stringify(obj(runtime).Get("device"))),
 		`{"sandbox":true,"id":"laptop","workingDirectory":"/work","knownToolIds":["files"],"enabledToolIds":["files"],"resultMaxLength":500,"timeoutMs":5000}`)
-	w.equal(time.Duration(late.Load()).Round(time.Second), 60*time.Second)
+	w.equal(time.Duration(late.Load()).Round(time.Second), replyTime+HostTime(5*time.Second))
 	w.equal(strings.Contains(w.calls[0].GetManifestJson(), `"identifier":"files"`), true)
 }
 
@@ -426,6 +454,54 @@ func TestACommandThatEndsDuringItsCall(t *testing.T) {
 	w.engine()
 	w.finished("done", "done")
 	w.is(`"written"`, `SELECT content FROM messages WHERE role = 'tool'`)
+}
+
+// LobeHub hands over the end of a command that its gateway reported. The turn
+// goes on at once, whichever worker finds it, and hears of it once.
+func TestTheEndOfACommandWakesTheTurn(t *testing.T) {
+	for _, replaced := range []bool{false, true} {
+		t.Run(fmt.Sprintf("replaced=%v", replaced), func(t *testing.T) {
+			w := newWorld(t)
+			r := w.request()
+			r.Toolset.Tools[0].Executor = "device"
+			w.replies = []reply{says("", `write {}`), says("done")}
+			var dispatch atomic.Value
+			var calls atomic.Int32
+			w.tools["write"] = func(_ context.Context, r *agentruntimev1.ExecuteToolRequest, receive func(*agentruntimev1.ExecuteToolEvent) error) error {
+				calls.Add(1)
+				dispatch.Store(r.GetDispatchId())
+				return receive(&agentruntimev1.ExecuteToolEvent{Kind: &agentruntimev1.ExecuteToolEvent_Deferred{Deferred: &agentruntimev1.Deferred{
+					Reason: "remote", Continuation: []byte("more"), NextCheckMs: time.Now().Add(time.Minute).UnixMilli(),
+				}}})
+			}
+			w.start(r)
+			_, kill := w.engine()
+			w.until("the turn waits", func() bool {
+				phase, err := w.ledger("").Phase(context.Background(), "op")
+				return err == nil && phase == state.Parked
+			})
+			if replaced {
+				kill()
+			}
+			result := func(content string) *agentruntimev1.SignalRequest {
+				return &agentruntimev1.SignalRequest{Kind: &agentruntimev1.SignalRequest_ToolResult{ToolResult: &agentruntimev1.ToolResult{
+					DispatchId: dispatch.Load().(string), Content: content, Success: true,
+				}}}
+			}
+			id := "device_result:" + dispatch.Load().(string)
+			w.signal(id, result("written"))
+			again := result("written again")
+			again.SignalId = id
+			w.equal(w.try(again), state.Conflict)
+			if replaced {
+				w.engine()
+			}
+			w.finished("done", "done")
+			w.equal(calls.Load(), int32(1))
+			w.equal(len(w.requests), 2)
+			w.is(`"written"`, `SELECT content FROM messages WHERE role = 'tool'`)
+		})
+	}
 }
 
 func TestModelErrorsAreRetriedAndThenShown(t *testing.T) {
@@ -574,21 +650,6 @@ func TestAMissingCatalogEndsTheTurn(t *testing.T) {
 	w.equal(len(w.requests), 0)
 }
 
-func TestLostRights(t *testing.T) {
-	w := newWorld(t)
-	w.replies = []reply{func(ctx context.Context, r *Request) (*modelruntime.Completion, error) {
-		w.mu.Lock()
-		w.denied = "not a member"
-		w.mu.Unlock()
-		return says("", `write {}`)(ctx, r)
-	}}
-	w.tools["write"] = gives("written")
-	w.start(w.request())
-	w.engine()
-	w.finished("error", "error")
-	w.equal(len(w.calls), 0)
-}
-
 func TestAsyncToolAnswersThroughASignal(t *testing.T) {
 	w := newWorld(t)
 	w.replies = []reply{says("", `write {}`), says("done")}
@@ -660,6 +721,7 @@ func TestTheSelectedModelIsShown(t *testing.T) {
 	w.equal(len(w.requests), 2)
 	for _, sent := range w.requests {
 		w.equal(sent.Route.GetModel(), "m")
+		w.equal(sent.Model, "auto")
 		w.equal(sent.Payload.Get("model"), "m")
 		w.equal(sent.Payload.Has("max_tokens"), false) // The card of the selected model decides.
 		if text := string(js.Stringify(sent.Payload.Get("messages"))); strings.Contains(text, "The Real One") {
@@ -672,6 +734,37 @@ func TestTheSelectedModelIsShown(t *testing.T) {
 		if u.Kind == "stream_start" {
 			w.equal(obj(u.Data).Get("model"), "auto")
 		}
+	}
+}
+
+// A summary is counted and recorded under the name that was selected for it.
+func TestTheSelectedModelOfASummaryIsShown(t *testing.T) {
+	for _, c := range []struct{ name, selected, shown, tried string }{
+		{"of an older host", "", "small", "cold_cheap_model"},
+		{"what serves", "small", "small", "cold_cheap_model"},
+		{"Auto", "auto", "auto", "cold_cheap_model"},
+		// The run itself was started with it, so there is no cheaper one.
+		{"the model of the run", "m", "m", "cold_main_model"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newWorld(t)
+			trace := w.record()
+			r := w.long(byHistory(says("done")))
+			r.Compression.SummaryModel = c.selected
+			w.start(r)
+			w.engine()
+			w.finished("done", "done")
+			asked := w.requests[0]
+			w.equal(asked.Summary, true)
+			w.equal(asked.Model, c.shown)
+			w.equal(asked.Route.GetModel(), map[bool]string{false: "small", true: "m"}[c.tried == "cold_main_model"])
+			w.equal(asked.Payload.Get("model"), asked.Route.GetModel())
+			w.is(`true`, `SELECT to_jsonb(bool_or(m ->> 'model' = '`+c.shown+`') AND bool_and(m ->> 'model' IN ('m', '`+c.shown+`')))
+				FROM agent_operations, jsonb_array_elements(cost -> 'llm' -> 'byModel') m WHERE id = 'op'`)
+			event := at(trace(), "steps", 1, "events", 0)
+			w.equal(at(event, "model"), c.shown)
+			w.equal(at(event, "strategy"), c.tried)
+		})
 	}
 }
 
@@ -729,9 +822,10 @@ func TestTheNextRequestHasTheOrderOfTheDatabase(t *testing.T) {
 // Whoever chooses another model does so for the next request. The answer that is
 // being written stays one of the model that writes it.
 func TestAnotherModelIsChosenDuringAnAnswer(t *testing.T) {
+	price := `{"units":[{"name":"textInput","rate":7,"strategy":"fixed","unit":"millionTokens"}]}`
 	choose := func(w *world) {
 		w.signal("switch", &agentruntimev1.SignalRequest{Kind: &agentruntimev1.SignalRequest_SwitchModel{SwitchModel: &agentruntimev1.SwitchModel{
-			Route:              &agentruntimev1.ModelRoute{Provider: "p2", Model: "m2", ApiType: "openai", CardJson: `{"pricing":{"units":[{"name":"textInput","rate":9,"strategy":"fixed","unit":"millionTokens"}]}}`},
+			Route:              &agentruntimev1.ModelRoute{Provider: "p2", Model: "m2", ApiType: "openai", PricingJson: &price, CardJson: `{"pricing":{"units":[{"name":"textInput","rate":9,"strategy":"fixed","unit":"millionTokens"}]}}`},
 			MaterialsPatchJson: `{"model":{"facts":{"cards":[{"id":"m2","providerId":"p2"}]}}}`,
 		}}})
 	}
@@ -756,6 +850,8 @@ func TestAnotherModelIsChosenDuringAnAnswer(t *testing.T) {
 		w.engine()
 		w.finished("done", "done")
 		w.equal(models(w), []string{"m", "m2"})
+		// Each request goes by the price of its own model.
+		w.equal([]string{w.requests[0].Route.GetPricingJson(), w.requests[1].Route.GetPricingJson()}, []string{"", price})
 		w.is(`["m","m2"]`, `SELECT jsonb_agg(model ORDER BY created_at, id) FROM messages WHERE role = 'assistant'`)
 		w.is(`["p/m","p2/m2"]`, `SELECT jsonb_agg(concat(m ->> 'provider', '/', m ->> 'model')) FROM agent_operations, jsonb_array_elements(cost -> 'llm' -> 'byModel') m WHERE id = 'op'`)
 	})

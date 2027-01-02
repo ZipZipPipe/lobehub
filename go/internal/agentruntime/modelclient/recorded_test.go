@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -124,4 +125,62 @@ func TestVault(t *testing.T) {
 			t.Errorf("keys %q gave %v", keys, err)
 		}
 	}
+}
+
+// An address a user typed is refused, or guarded and called, like the TypeScript
+// server does it, whatever the runtime makes of its path. A null in the recording is
+// an address the server refuses.
+func TestTypedAddresses(t *testing.T) {
+	recorded(t, "address", func(t *testing.T, line string, row *js.Object) {
+		text := func(name string) string { return js.AsString(row.Get(name)) }
+		u, open, _ := lonely(t, nil, func(out http.ResponseWriter, _ *http.Request) { refuse(out, 400, "no") })
+		guarded := &world{answers: open.answers}
+		u.web.user, u.web.userAzure = guarded, guarded
+		route := u.route(text("runtime"), "", js.Obj("apiKey", "k", text("field"), text("address")))
+		route.Model = text("model")
+
+		_, err := u.Call(t.Context(), ask(route), none)
+		want, valid := js.AsArray(row.Get("asked"))
+		if !valid {
+			var refused *modelruntime.RefusedError
+			if !errors.As(err, &refused) || refused.Type != "400" || refused.Message != "Invalid provider baseURL" {
+				t.Errorf("%v for %s", err, line)
+			}
+		}
+		asked, other := guarded, open
+		if row.Get("guarded") == false {
+			asked, other = open, guarded
+		}
+		if len(other.said) > 0 {
+			t.Errorf("asked %s, guarded: %t, for %s", other.hosts(), other == guarded, line)
+			return
+		}
+		var got, wanted []string
+		for _, said := range asked.said {
+			got = append(got, "https://"+said.host+said.path)
+		}
+		for _, address := range want {
+			wanted = append(wanted, js.AsString(address))
+		}
+		if !slices.Equal(slices.Compact(got), wanted) {
+			t.Errorf("asked %q for %s", got, line)
+		}
+	})
+}
+
+// A region that is no part of a host name is refused like AWS's library does it.
+func TestTypedRegions(t *testing.T) {
+	recorded(t, "region", func(t *testing.T, line string, row *js.Object) {
+		u, w, _ := lonely(t, nil, func(out http.ResponseWriter, _ *http.Request) { refuse(out, 400, "no") })
+		options := js.Stringify(js.Obj("region", row.Get("region")))
+		_, err := u.Call(t.Context(), ask(u.route("bedrock", string(options), js.Obj("apiKey", "k"))), none)
+		if host := js.AsString(row.Get("host")); w.hosts() != host {
+			t.Errorf("asked %q for %s", w.hosts(), line)
+		}
+		if message := js.AsString(row.Get("message")); message != "" {
+			if refused := refusalOf(t, err); refused.Message != message {
+				t.Errorf("%v for %s", err, line)
+			}
+		}
+	})
 }

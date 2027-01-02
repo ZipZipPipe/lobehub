@@ -8,6 +8,7 @@ import {
   deriveAgentInterventionQueueDeduplicationId,
 } from '@/business/server/agent-run/agentInterventionIdentity';
 import type * as MessageModelModule from '@/database/models/message';
+import { useGoDeployment } from '@/server/modules/GoAgentRuntime/deployment.testHelper';
 import { InterventionController } from '@/server/services/aiAgent/intervention/InterventionController';
 import {
   ForeignLiveRunError,
@@ -17,11 +18,24 @@ import {
 
 import { dispatchClaimedAgentIntervention } from './interventionDispatch';
 
+const go = vi.hoisted(() => ({ dispatchTurnResolution: vi.fn() }));
+vi.mock('@/server/services/goAgentRuntime/turn/decide', () => go);
+vi.mock('@/server/services/goAgentRuntime/turn/services', () => ({ turnServices: vi.fn() }));
+
 const businessV2 = vi.hoisted(() => ({
   onAgentInterventionResolutionPublished: vi.fn(),
   rollbackAgentInterventionResolution: vi.fn(),
 }));
 vi.mock('@/business/server/agent-run/agentInterventionReview', () => businessV2);
+
+const handover = vi.hoisted(() => ({
+  hooks: [],
+  onOperationCreated: vi.fn(),
+  onStartSettled: vi.fn(),
+}));
+vi.mock('@/business/server/agent-run/runHandover', () => ({
+  claimRunContinuation: vi.fn(async () => handover),
+}));
 
 // By default the source tool row is still pending, so the dispatch probe reads
 // the claim as never started and the dispatcher rolls it back. A test can swap
@@ -109,6 +123,68 @@ describe('dispatchClaimedAgentIntervention', () => {
       }),
     );
     expect(businessV2.onAgentInterventionResolutionPublished).not.toHaveBeenCalled();
+  });
+
+  it('hands what waits for the answer back only when the continuation is built again', async () => {
+    await dispatchWith(async () => {
+      throw new Error('before anything was written');
+    }).catch(() => {});
+    expect(handover.onStartSettled).toHaveBeenCalledExactlyOnceWith({ success: false });
+
+    // The continuation is complete and only its queue message was lost: the next try sends that
+    // message again and builds nothing, so what it was handed has to stay with it.
+    handover.onStartSettled.mockClear();
+    const identity = { resolutionRequestId: resolution.resolutionRequestId, userId: OWNER };
+    const id = deriveAgentInterventionContinuationOperationId(identity);
+    const continuation = {
+      resolutionRequestId: resolution.resolutionRequestId,
+      sourceOperationId: 'operation-source',
+      sourceToolMessageIds: ['tool-message-2'],
+    };
+    const prepared = {
+      agentInterventionPreparation: {
+        deduplicationId: deriveAgentInterventionQueueDeduplicationId(id, 0),
+        resolutionRequestId: resolution.resolutionRequestId,
+        state: 'ready',
+        stepIndex: 0,
+      },
+    };
+    const state = {
+      metadata: prepared,
+      operationId: id,
+      origin: {
+        agentId: 'agent-1',
+        continuation,
+        scope: 'main',
+        sourceMessageId: 'tool-message-2',
+        topicId: 'topic-1',
+        userId: OWNER,
+      },
+      status: 'idle',
+    };
+    await dispatchClaimedAgentIntervention(resolution, {
+      aiAgentService: {
+        execAgent: async () => {
+          probe.sourceIntervention = {
+            resolutionRequestId: resolution.resolutionRequestId,
+            status: 'approved',
+          };
+          probe.continuationOperation = {
+            agentId: 'agent-1',
+            appContext: { scope: 'main', sourceMessageId: 'tool-message-2' },
+            id,
+            metadata: { agentInterventionContinuation: continuation, ...prepared },
+            status: 'running',
+            topicId: 'topic-1',
+          };
+          throw new Error('the queue did not answer');
+        },
+        loadInterventionContinuationState: vi.fn(async () => state),
+      } as any,
+      serverDB: {} as any,
+      userId: OWNER,
+    }).catch(() => {});
+    expect(handover.onStartSettled).not.toHaveBeenCalled();
   });
 
   it('reports a topic driven by another member as a conflict', async () => {
@@ -212,5 +288,36 @@ describe('dispatchClaimedAgentIntervention', () => {
     expect(retirePendingApprovalOperation).not.toHaveBeenCalled();
     expect(businessV2.rollbackAgentInterventionResolution).not.toHaveBeenCalled();
     expect(businessV2.onAgentInterventionResolutionPublished).not.toHaveBeenCalled();
+  });
+});
+
+describe('an answer to a turn of the Go engine', () => {
+  useGoDeployment();
+  const operationId = 'op_1798459200000_agt_a_tpc_1_go_0123456789abcdef';
+  const answer = (shareGate?: { visitorUserId: string }) =>
+    dispatchClaimedAgentIntervention(
+      { ...resolution, runtimeAction: { ...resolution.runtimeAction, operationId } },
+      {
+        aiAgentService: {
+          signStreamToken: async (visitor = OWNER) => `jwt of ${visitor}`,
+        } as never,
+        serverDB: {} as never,
+        shareGate: shareGate as never,
+        userId: shareGate?.visitorUserId ?? OWNER,
+      },
+    );
+
+  it('gives whoever answered a token of their own to go on watching', async () => {
+    go.dispatchTurnResolution.mockResolvedValue({ execution: { operationId }, status: 'approved' });
+    expect(await answer()).toEqual({
+      execution: { operationId, token: `jwt of ${OWNER}` },
+      status: 'approved',
+    });
+    expect((await answer({ visitorUserId: 'visitor' })).execution?.token).toBe('jwt of visitor');
+  });
+
+  it('gives none when the turn ended', async () => {
+    go.dispatchTurnResolution.mockResolvedValue({ status: 'cancelled' });
+    expect(await answer()).toEqual({ status: 'cancelled' });
   });
 });

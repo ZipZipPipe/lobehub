@@ -52,6 +52,7 @@ import { type DedicatedErrorCardType, isDedicatedErrorCardType } from './dedicat
 import { isHeterogeneousAgentStatusGuideError } from './heterogeneous';
 import { getResponseTimeoutMessage } from './responseTimeoutMessage';
 import { useHeterogeneousAutoRetry } from './useHeterogeneousAutoRetry';
+import { useRefusedEngine } from './useRefusedEngine';
 import WorkingDirectoryStatusGuide from './WorkingDirectoryStatusGuide';
 
 const styles = stylex.create({
@@ -173,6 +174,10 @@ const QuotaLimitError = dynamic(() => import('./QuotaLimitError'), { loading, ss
 
 const TraceIdError = dynamic(() => import('./TraceIdError'), { loading, ssr: false });
 
+const EngineRefusedCard = dynamic(() => import('./EngineRefusedCard'), {
+  loading,
+  ssr: false,
+});
 const DeviceRejectedCard = dynamic(() => import('./DeviceRejectedCard'), {
   loading,
   ssr: false,
@@ -365,13 +370,13 @@ const ErrorMessageExtra = memo<ErrorExtraProps>(
     const conversationAgentId = useConversationStore(contextSelectors.agentId);
     const conversationTopicId = useConversationStore(contextSelectors.topicId);
     const isSharedTopic = useConversationStore((s) => !!s.context?.topicShareId);
-    const isSharedAgent = useConversationStore((s) => !!s.context?.agentShareId);
     // A static transcript (a render gallery, a preview, a conversation read
     // through a grant) is held, never synced: nothing behind it could take the
     // delete-and-regenerate, so it must not offer one.
     const isStaticTranscript = useConversationStore((s) => s.transcriptSource === 'static');
     const sessionErrorBody = error?.body;
     const rawErrorMessage = getRawErrorMessage(error);
+    const refusedTopicId = useRefusedEngine(rawErrorMessage);
     const errorDetails = getErrorDetails(error);
     const localizedErrorMessage = hasLocalizedErrorMessage(error?.type)
       ? alertError?.message
@@ -634,6 +639,9 @@ const ErrorMessageExtra = memo<ErrorExtraProps>(
         />
       );
 
+    if (refusedTopicId && canRetry)
+      return <EngineRefusedCard topicId={refusedTopicId} onRetry={handleManualRetry} />;
+
     if (enableBusinessFeatures && businessChatErrorMessageExtra)
       return businessChatErrorMessageExtra;
 
@@ -686,7 +694,7 @@ const ErrorMessageExtra = memo<ErrorExtraProps>(
         case AgentRuntimeErrorType.ExceededContextWindow: {
           // The Go engine measured the context itself and says what does not fit.
           const measured = sessionErrorBody?.code === 'context_budget';
-          const writable = canCreate && !isStaticTranscript && !isSharedTopic && !isSharedAgent;
+          const writable = canCreate && !isStaticTranscript && !isSharedTopic;
           return (
             <ExceededContextWindowError
               budgetFeedback={measured && writable ? rawErrorMessage : undefined}

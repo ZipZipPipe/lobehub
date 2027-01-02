@@ -27,6 +27,7 @@ import { createRunFacts } from '@/server/services/aiAgent/runFacts';
 import type { InternalExecAgentParams } from '@/server/services/aiAgent/types';
 
 import { type HostOperation, isEnded } from '../host/operation';
+import { nextEngineOf } from '../nextEngine';
 import { openAsk, type TurnAsk, turnDeps } from '../start/ask';
 import { buildRunState, collectContext, type RunSource } from '../start/collect';
 import { acceptedTurn } from '../start/launch';
@@ -60,7 +61,7 @@ const owned = ({ userId, workspaceId }: TurnCaller, table: typeof agents | typeo
 async function openConversation(
   db: LobeChatDatabase,
   caller: TurnCaller,
-  { agentId, topicId }: ContextQuery,
+  { agentId, threadId, topicId }: ContextQuery,
 ) {
   const { userId } = caller;
   const workspaceId = caller.workspaceId ?? undefined;
@@ -75,7 +76,13 @@ async function openConversation(
   }
   await assertCanUseAgentRunConversation({ db, topicId, userId, workspaceId });
   const [topic] = await db
-    .select({ groupId: topics.groupId, metadata: topics.metadata, projectId: topics.projectId })
+    .select({
+      agentId: topics.agentId,
+      createdAt: topics.createdAt,
+      groupId: topics.groupId,
+      metadata: topics.metadata,
+      projectId: topics.projectId,
+    })
     .from(topics)
     .where(
       and(
@@ -85,7 +92,10 @@ async function openConversation(
         owned(caller, topics),
       ),
     );
-  if (topic?.metadata?.harness !== 'go-v1') throw turnNotFound();
+  if (!topic) throw turnNotFound();
+  // A turn goes on after its topic was switched back, and until another round begins there.
+  const isOnGo = async () => (await nextEngineOf(db, topic)).engine === 'go-v1';
+  if (!(await branchHead(db, caller, topicId, threadId)) && !(await isOnGo())) throw turnNotFound();
   return topic;
 }
 
@@ -197,6 +207,24 @@ async function estimate(services: Pick<Services, 'estimate'>, request: EstimateC
   return response.estimate;
 }
 
+type EstimatePart = ContextEstimate['sections'][number];
+
+const leafPart = ({ estimated, id, label, tokens }: EstimatePart) => ({
+  estimated,
+  id,
+  label,
+  tokens: Number(tokens),
+});
+const partWithItems = (part: EstimatePart) => ({
+  ...(part.children.length > 0 && { children: part.children.map(leafPart) }),
+  ...leafPart(part),
+});
+/** A section of the estimate, its parts and theirs, with the counts as numbers. */
+const contextPart = (part: EstimatePart): TurnContext['sections'][number] => ({
+  ...(part.children.length > 0 && { children: part.children.map(partWithItems) }),
+  ...leafPart(part),
+});
+
 /** `compactsAt` is the size at which this conversation is summarized. */
 export const publicEstimate = (found: ContextEstimate, compactsAt?: number): TurnContext => {
   const budget = Number(found.budget);
@@ -216,12 +244,7 @@ export const publicEstimate = (found: ContextEstimate, compactsAt?: number): Tur
     provider: found.provider,
     remaining: budget - input,
     reserved: Number(found.reserved),
-    sections: found.sections.map(({ estimated, id, label, tokens }) => ({
-      estimated,
-      id,
-      label,
-      tokens: Number(tokens),
-    })),
+    sections: found.sections.map(contextPart),
     unknown: found.unknown,
     window: Number(found.window),
   };

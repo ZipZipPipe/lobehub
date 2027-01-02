@@ -297,6 +297,9 @@ export const isProviderDisableBrowserRequest = (id: string) => {
  */
 const LOCAL_FETCH_ON_CLIENT_PROVIDERS = new Set(['lmstudio', 'magpie', 'ollama', 'unsloth']);
 
+/** A provider the user or the deployment runs. It takes no key, only an address. */
+export const isLocalProvider = (provider: string) => LOCAL_FETCH_ON_CLIENT_PROVIDERS.has(provider);
+
 export interface ProviderFetchOnClientConfig {
   /** The user's choice, else the deployment's override for the provider. */
   fetchOnClient?: boolean;
@@ -320,7 +323,7 @@ export const isProviderFetchOnClient = (
 ): boolean => {
   if (isProviderDisableBrowserRequest(provider)) return false;
 
-  if (LOCAL_FETCH_ON_CLIENT_PROVIDERS.has(provider)) return config?.fetchOnClient ?? true;
+  if (isLocalProvider(provider)) return config?.fetchOnClient ?? true;
 
   const hasEndpoint = !!config?.keyVaults?.baseURL;
   const hasApiKey = !!config?.keyVaults?.apiKey;

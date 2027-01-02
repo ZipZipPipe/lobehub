@@ -45,6 +45,22 @@ export const bootstrapServer = async (
     registerDocumentBodySweeper(async (ids) =>
       sweepDeletedDocumentBodies(await getServerDB(), ids),
     );
+
+    // Goal and task status writes in the database package announce them here, which tells the
+    // clients showing them (the approval island, the goal page, task favorites) to re-read.
+    const [
+      { registerGoalChangeListener },
+      { createGoalNoticeSender },
+      { registerTaskChangeListener },
+      { createTaskNoticeSender },
+    ] = await Promise.all([
+      import('@/database/utils/goalChanges'),
+      import('@/server/services/realtime/goalNotices'),
+      import('@/database/utils/taskChanges'),
+      import('@/server/services/realtime/taskNotices'),
+    ]);
+    registerGoalChangeListener(createGoalNoticeSender({ getDB: getServerDB }));
+    registerTaskChangeListener(createTaskNoticeSender({ getDB: getServerDB }));
   }
 
   reportGoAgentRuntimeConfiguration(env);

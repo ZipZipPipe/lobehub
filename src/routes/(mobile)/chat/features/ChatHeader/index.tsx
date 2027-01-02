@@ -20,7 +20,6 @@ const MobileHeader = memo(() => {
       showBackButton
       center={<ChatHeaderTitle />}
       left={<CharacterCardLink />}
-      style={{ width: '100%' }}
       right={
         <Flexbox horizontal align={'center'} gap={4}>
           <TopicCommentButton mobile />
@@ -32,6 +31,13 @@ const MobileHeader = memo(() => {
         // workspace scope; the old `?session=` query was never read by the target.
         router.push('/agent', { replace: true })
       }
+      style={{ width: '100%' }}
+      // The buttons keep their width, and a long title is cut instead.
+      styles={{
+        center: { flex: '0 1 auto', minWidth: 0, paddingInline: 8 },
+        left: { flex: '1 0 auto' },
+        right: { flex: '1 0 auto' },
+      }}
     />
   );
 });

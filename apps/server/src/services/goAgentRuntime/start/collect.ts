@@ -1,6 +1,7 @@
 import {
   type AgentState,
   getCompressionThresholdFor,
+  isLastLlmCall,
   resolveRunRootAgentId,
   type SandboxContextSnapshot,
 } from '@lobechat/agent-runtime';
@@ -42,6 +43,7 @@ import {
 import type { RunFacts } from '@/server/services/aiAgent/runFacts';
 import type { InternalExecAgentParams } from '@/server/services/aiAgent/types';
 import type { ContextSnapshotStore } from '@/server/services/contextReplay';
+import { timePart } from '@/server/utils/workTimings';
 
 import { hydrateConversation, storedMessages } from './conversation';
 
@@ -60,6 +62,8 @@ export interface RunSource {
 }
 
 export interface CollectedRun {
+  /** Whether the messages of the first request are built here. The Go engine does it otherwise. */
+  assembled: boolean;
   built: ServerCallLlmContextBuildResult;
   /** Facts of the model an alias or Auto stands for. */
   executionFacts?: FrozenModelFacts;
@@ -87,17 +91,20 @@ export async function buildRunState(
   const resumeParentMessage = params.resume
     ? await loadResumeParentMessage({ messageModel: deps.messageModel }, params)
     : undefined;
-  const init = await prepareRunInit(deps, {
-    agent,
-    approval: resumeParentMessage && { approvedToolEntries: [], resumeParentMessage },
-    operationTaskId,
-    params,
-    runContext,
-    runFacts,
-    throwIfExecutionAborted: source.throwIfExecutionAborted,
-    turn,
-  });
-  const slots = await resolveOperationInitSlots(await init.run(operationId));
+  const init = await timePart('runInit', () =>
+    prepareRunInit(deps, {
+      agent,
+      approval: resumeParentMessage && { approvedToolEntries: [], resumeParentMessage },
+      operationTaskId,
+      params,
+      runContext,
+      runFacts,
+      throwIfExecutionAborted: source.throwIfExecutionAborted,
+      turn,
+    }),
+  );
+  const found = await init.run(operationId);
+  const slots = await timePart('initSlots', () => resolveOperationInitSlots(found));
 
   const inherited = {
     artboardWorksAccepted: params.acceptsArtboardWorks,
@@ -124,6 +131,7 @@ export async function buildRunState(
       includeFinalState: params.includeFinalState,
       initialLlmCalls: params.initialLlmCalls,
       initialStepCount: params.initialStepCount,
+      maxLlmCalls: params.maxLlmCalls,
       maxSteps: params.maxSteps,
       oauthClientId: params.oauthClientId,
       operationId,
@@ -152,13 +160,15 @@ export async function buildRunState(
     }),
     slots,
   ) as AgentState;
-  await readMessages(deps, state);
-  await bindActivatedDevice(
-    {
-      computeDeviceContext: (current: AgentState, messages?: UIChatMessage[]) =>
-        computeDeviceContext({ messageModel: deps.messageModel }, current, messages),
-    },
-    state,
+  await timePart('conversation', () => readMessages(deps, state));
+  await timePart('activatedDevice', () =>
+    bindActivatedDevice(
+      {
+        computeDeviceContext: (current: AgentState, messages?: UIChatMessage[]) =>
+          computeDeviceContext({ messageModel: deps.messageModel }, current, messages),
+      },
+      state,
+    ),
   );
   return state;
 }
@@ -181,53 +191,71 @@ const attachmentPreviews = async (state: AgentState, tools: ServerCallLlmTooling
   return [...previewFileIds];
 };
 
-/** Assembles the first request of a run the way the previous engine's first step does. */
+/**
+ * Assembles the first request of a run the way the previous engine's first step does. Without
+ * `assemble` it stops at what that is made from, which is the same.
+ */
 export async function collectContext(
   { db, messageModel, workspaceId }: Pick<ExecAgentTurnDeps, 'db' | 'messageModel' | 'workspaceId'>,
   state: AgentState,
   snapshotStore: ContextSnapshotStore,
+  { assemble = true }: { assemble?: boolean } = {},
 ): Promise<CollectedRun> {
   const { modelRuntimeConfig, origin, plan, principal } = state;
   const { model, provider } = modelRuntimeConfig ?? {};
   if (!model || !provider) throw new Error('A run needs a model');
   const stepIndex = state.stepCount ?? 0;
   const tooling = resolveServerCallLlmTooling({ operationId: state.operationId, stepIndex }, state);
-  const previews = await attachmentPreviews(state, state.operationToolSet?.tools);
+  // A run that may call the model once has to answer with that call. What is
+  // returned stays as it is, because the engine applies the limit by itself.
+  const finishing = isLastLlmCall(state);
+  const asking = finishing ? { ...state, forceFinish: true } : state;
+  const offered = finishing
+    ? resolveServerCallLlmTooling({ operationId: state.operationId, stepIndex }, asking)
+    : tooling;
+  const previews = assemble
+    ? await timePart('attachmentPreviews', () =>
+        attachmentPreviews(state, finishing ? undefined : state.operationToolSet?.tools),
+      )
+    : [];
   const invocationId = origin?.assistantMessageId;
   let sandbox: SandboxContextSnapshot | undefined;
 
-  const built = await buildServerCallLlmContext({
-    contextReplay: invocationId ? { invocationId } : undefined,
-    ctx: {
-      agentShareVisitor: principal?.actor?.shareVisitor,
-      billingAgentId: resolveRunRootAgentId(origin),
-      bindSandboxContext: (snapshot) => {
-        sandbox = snapshot;
-      },
-      botContext: principal?.actor?.bot,
-      messageModel,
-      modelRuntimeConfig,
-      operationId: state.operationId,
-      serverDB: db,
-      stepIndex,
-      stream: plan?.stream,
-      topicId: origin?.topicId,
-      userId: origin?.userId,
-      workspaceId,
-    } as RuntimePromptContext,
-    llmPayload: {
-      ...(previews.length > 0 && { attachmentPreviewFileIds: previews }),
-      messages: state.messages,
+  const built = await timePart('firstRequest', () =>
+    buildServerCallLlmContext({
+      assemble,
+      contextReplay: invocationId ? { invocationId } : undefined,
+      ctx: {
+        agentShareVisitor: principal?.actor?.shareVisitor,
+        billingAgentId: resolveRunRootAgentId(origin),
+        bindSandboxContext: (snapshot) => {
+          sandbox = snapshot;
+        },
+        botContext: principal?.actor?.bot,
+        messageModel,
+        modelRuntimeConfig,
+        operationId: state.operationId,
+        serverDB: db,
+        stepIndex,
+        stream: plan?.stream,
+        topicId: origin?.topicId,
+        userId: origin?.userId,
+        workspaceId,
+      } as RuntimePromptContext,
+      llmPayload: {
+        ...(previews.length > 0 && { attachmentPreviewFileIds: previews }),
+        messages: state.messages,
+        model,
+        provider,
+        tools: offered.tools,
+      } as Parameters<typeof buildServerCallLlmContext>[0]['llmPayload'],
       model,
       provider,
-      tools: tooling.tools,
-    } as Parameters<typeof buildServerCallLlmContext>[0]['llmPayload'],
-    model,
-    provider,
-    snapshotStore,
-    state,
-    tooling,
-  });
+      snapshotStore,
+      state: asking,
+      tooling: offered,
+    }),
+  );
   const { executionModel } = built;
   const executionFacts = executionModel && {
     // Every card of the model, because the previous engine looks this one up in
@@ -239,8 +267,12 @@ export async function collectContext(
     provider,
   };
   const stored =
-    origin?.userId && (await storedMessages({ db, messageModel, userId: origin.userId }, state));
+    origin?.userId &&
+    (await timePart('storedMessages', () =>
+      storedMessages({ db, messageModel, userId: origin.userId! }, state),
+    ));
   return {
+    assembled: assemble,
     built,
     executionFacts: executionFacts || undefined,
     sandbox,

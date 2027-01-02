@@ -122,7 +122,7 @@ describe('resolveToolRules', () => {
     expect(unbound.excludedIdentifiers.has('builtin-knowledge-base')).toBe(false);
     expect(unbound.allowExplicitActivation).toBe(true);
     // Other runtime-managed tools keep their walls.
-    expect(unbound.excludedIdentifiers.has('lobe-user-memory')).toBe(true);
+    expect(unbound.excludedIdentifiers.has('builtin-user-memory')).toBe(true);
 
     expect(
       resolveToolRules(request({ hasEnabledKnowledgeBases: true })).rules['builtin-knowledge-base'],
@@ -155,6 +155,23 @@ describe('resolveToolRules', () => {
       request({ disableLocalSystem: true, executionTarget: 'local', localExecutionReady: true }),
     );
     expect(disabledLocal.rules['lobe-local-system']).toBe(false);
+  });
+
+  it('enables the local tools on a picked device only once it is reachable behind a gateway', () => {
+    const picked = request({
+      device: { supportedTools: [] },
+      executionTarget: 'device',
+      localExecutionReady: true,
+    });
+    const enabled = (overrides: Partial<ToolRuleRequest> = {}) =>
+      resolveToolRules({ ...picked, ...overrides }).rules['lobe-local-system'];
+    expect(enabled()).toBe(true);
+    expect(enabled({ localExecutionReady: false })).toBe(false);
+    expect(enabled({ disableLocalSystem: true })).toBe(false);
+    // The browser runtime has no gateway facts: it cannot run a tool on another machine.
+    expect(enabled({ device: undefined })).toBe(false);
+    // Nobody picked the device that `auto` found.
+    expect(enabled({ executionTarget: 'auto' })).toBe(false);
   });
 
   it('offers the browser of the device, and of the sandbox only when the server says so', () => {

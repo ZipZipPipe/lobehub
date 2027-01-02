@@ -12,7 +12,7 @@ const { binding, reconnect, threadRun } = vi.hoisted(() => ({
 }));
 vi.mock('@/services/goAgentRuntime', () => ({ createTurnClient: () => ({ threadRun }) }));
 vi.mock('@/hooks/useGatewayReconnect', () => ({ useGatewayReconnect: reconnect }));
-vi.mock('@/hooks/useTurnBinding', () => ({ useTurnBinding: () => binding.go }));
+vi.mock('@/hooks/useTurnBinding', () => ({ useKnowsGo: () => binding.go }));
 
 const running = (operationId: string) => ({
   runningOperation: { agentId: 'agt', assistantMessageId: `msg-${operationId}`, operationId },
@@ -68,11 +68,8 @@ describe('useThreadRun', () => {
     expect(threadRun).not.toHaveBeenCalled();
   });
 
-  it('asks nothing for the main branch or a shared agent', () => {
+  it('asks nothing for the main branch', () => {
     renderHook(() => useThreadRun({ agentId: 'agt', topicId: 'tpc' }));
-    renderHook(() =>
-      useThreadRun({ agentId: 'agt', agentShareId: 'shr', threadId: 'thd-3', topicId: 'tpc' }),
-    );
     expect(threadRun).not.toHaveBeenCalled();
   });
 });

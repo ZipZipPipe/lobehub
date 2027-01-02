@@ -26,13 +26,13 @@ const copiedThreadState = ({ metadata, status }: typeof threads.$inferSelect) =>
   return { metadata: kept, status: ThreadStatus.Cancel };
 };
 
-/** Copy the complete topic or one visible prefix into a topic of the Go engine. A fork flattens the
+/** Copy the complete topic or one visible prefix of a topic the Go engine wrote in, or will. A fork flattens the
  * selected chain onto its new main branch. A full copy preserves subtopics
  * with independent identifiers so deleting either side cannot cascade. */
 export const duplicateIntoGoTopic = async (
   tx: Transaction,
   scope: TopicRepositoryScope,
-  { topic: originalTopic, metadata }: CopySource,
+  { id, topic: originalTopic, metadata }: CopySource,
   newTitle?: string,
   options?: { upToMessageId?: string },
 ) => {
@@ -52,7 +52,7 @@ export const duplicateIntoGoTopic = async (
           historySummary: null,
           status: 'active' as const,
           createdAt: copiedAt,
-          id: idGenerator('topics'),
+          id,
           title: newTitle || originalTopic.title,
           updatedAt: copiedAt,
         },

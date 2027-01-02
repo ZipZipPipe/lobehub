@@ -17,6 +17,7 @@ import {
   type ResolveAgentInterventionResult,
   rollbackAgentInterventionResolution,
 } from '@/business/server/agent-run/agentInterventionReview';
+import { claimRunContinuation, type RunHandover } from '@/business/server/agent-run/runHandover';
 import { AgentOperationModel } from '@/database/models/agentOperation';
 import { MessageModel } from '@/database/models/message';
 import { UserModel } from '@/database/models/user';
@@ -56,9 +57,9 @@ export interface AgentInterventionDispatchContext {
   serverDB: LobeChatDatabase;
   /**
    * Present when a share VISITOR resolved an intervention on their own share
-   * run (`shareChat.resolveInterventionBySource`). Rebuilt from the live share row by
-   * the caller — never from the parked run's state — so the continuation is
-   * gated by the share's CURRENT config exactly like a fresh visitor turn.
+   * run. Rebuilt from the live share row by the caller — never from the parked
+   * run's state — so the continuation is gated by the share's CURRENT config
+   * exactly like a fresh visitor turn.
    */
   shareGate?: AgentShareGate;
   /** The resolving actor: the owner/member, or the share visitor. */
@@ -475,15 +476,20 @@ export const dispatchClaimedAgentIntervention = async (
   } = {},
 ): Promise<{ execution?: ExecAgentResult; status: AgentInterventionReviewStatus }> => {
   const { runtimeAction } = resolution;
-  if (isTurn(runtimeAction.operationId) && readGoAgentRuntimeDeployment())
-    return dispatchTurnResolution(turnServices(ctx.serverDB), resolution, {
-      accepts: options,
-      actorId: ctx.userId,
-      visitor: !!ctx.shareGate,
-    }).catch((error) => {
+  if (isTurn(runtimeAction.operationId) && readGoAgentRuntimeDeployment()) {
+    const { execution, status } = await dispatchTurnResolution(
+      turnServices(ctx.serverDB),
+      resolution,
+      { accepts: options, actorId: ctx.userId, visitor: !!ctx.shareGate },
+    ).catch((error) => {
       throw mapDispatchError(error);
     });
+    if (!execution) return { status };
+    const token = await ctx.aiAgentService.signStreamToken(ctx.shareGate?.visitorUserId);
+    return { execution: { ...execution, token }, status };
+  }
   let execution: ExecAgentResult | undefined;
+  let handover: RunHandover | undefined;
   const publishedStatus = publishedStatusForRuntimeAction(runtimeAction);
   const dispatchProbe = await probeRuntimeActionDispatch(resolution, ctx);
   const deterministicContinuationOperationId = continuationRuntimeAction(runtimeAction)
@@ -537,6 +543,19 @@ export const dispatchClaimedAgentIntervention = async (
         ? await resolveContinuationUserInterventionConfig(resolution, continuation.operationId, ctx)
         : undefined;
 
+      // What waits outside the topic for the parked run's answer now waits for this one's.
+      const handoverTopicId = continuation?.appContext.topicId;
+      handover =
+        continuation && handoverTopicId && !ctx.shareGate
+          ? await claimRunContinuation({
+              db: ctx.serverDB,
+              sourceOperationId: continuation.operationId,
+              topicId: handoverTopicId,
+              userId: ctx.userId,
+              workspaceId: resolution.workspaceId ?? ctx.workspaceId ?? undefined,
+            })
+          : undefined;
+
       switch (runtimeAction.type) {
         case 'heterogeneous_response': {
           await createStreamEventManager().publishStreamEvent(runtimeAction.operationId, {
@@ -569,6 +588,10 @@ export const dispatchClaimedAgentIntervention = async (
             topicStartReservationId: deterministicContinuationOperationId,
             trigger: continuationTrigger,
             userInterventionConfig,
+            ...(handover && {
+              hooks: handover.hooks,
+              onOperationCreated: handover.onOperationCreated,
+            }),
           });
           break;
         }
@@ -599,6 +622,10 @@ export const dispatchClaimedAgentIntervention = async (
             topicStartReservationId: deterministicContinuationOperationId,
             trigger: continuationTrigger,
             userInterventionConfig,
+            ...(handover && {
+              hooks: handover.hooks,
+              onOperationCreated: handover.onOperationCreated,
+            }),
           });
           break;
         }
@@ -622,6 +649,12 @@ export const dispatchClaimedAgentIntervention = async (
     await retireRuntimeActionSourceOperation(runtimeAction, ctx);
   } catch (error) {
     const retryProbe = await probeRuntimeActionDispatch(resolution, ctx);
+    // A continuation that exists keeps what it was handed: it runs, or only its queue message is
+    // sent again. Otherwise the parked run has it again, for the one built in its place.
+    const continues =
+      retryProbe.state === 'dispatched' ||
+      (retryProbe.state === 'prepared' && retryProbe.retry === 'schedule');
+    if (!continues) await handover?.onStartSettled({ success: false });
     if (retryProbe.state === 'dispatched') {
       log(
         'v2 intervention retry observed prior dispatch operation claim=%s request=%s',

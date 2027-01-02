@@ -1,9 +1,11 @@
 import {
   type AgentDeleteImpact,
+  type AgentHarnessMode,
   type AgentItem,
   type AgentPluginEntry,
   type AgentPluginMode,
   type AgentRankItem,
+  type BuiltinToolContext,
   type LobeAgentConfig,
   type SharedExecutionTarget,
 } from '@lobechat/types';
@@ -86,8 +88,13 @@ const normalizeMarketAgentModel = (config?: PartialDeep<AgentItem>): PartialDeep
   };
 };
 
+/** The run of an agent that calls a tool, sent so the server can record who created an agent. */
+type AgentToolCaller = Pick<BuiltinToolContext, 'agentId' | 'operationId'>;
+
 export interface CreateAgentParams {
   config?: PartialDeep<AgentItem>;
+  /** The agent creating it through a tool; omit when a person does. */
+  creator?: AgentToolCaller;
   /** Run a plain agent with no execution target in the cloud sandbox when the user can use one. */
   defaultToSandbox?: boolean;
   groupId?: string;
@@ -171,6 +178,8 @@ class AgentService {
 
     return lambdaClient.agent.createAgent.mutate({
       config: normalizedConfig as any,
+      creatorAgentId: params.creator?.agentId,
+      creatorOperationId: params.creator?.operationId,
       defaultToSandbox: params.defaultToSandbox,
       groupId: params.groupId,
       visibility: params.visibility,
@@ -293,9 +302,9 @@ class AgentService {
   };
 
   /** The engine of this agent's new topics. No other write to the agent changes it. */
-  setAgentHarness = async (agentId: string, enabled: boolean) =>
+  setAgentHarness = async (agentId: string, mode: AgentHarnessMode) =>
     lambdaClient.agent.setAgentHarness.mutate(
-      { agentId, enabled },
+      { agentId, mode },
       { context: { showNotification: false } },
     );
 
@@ -423,8 +432,14 @@ class AgentService {
   duplicateAgent = async (
     agentId: string,
     newTitle?: string,
+    creator?: AgentToolCaller,
   ): Promise<{ agentId: string } | null> => {
-    return lambdaClient.agent.duplicateAgent.mutate({ agentId, newTitle });
+    return lambdaClient.agent.duplicateAgent.mutate({
+      agentId,
+      creatorAgentId: creator?.agentId,
+      creatorOperationId: creator?.operationId,
+      newTitle,
+    });
   };
 
   /**

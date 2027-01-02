@@ -1,7 +1,8 @@
-import { isDesktop, randomAgentName } from '@lobechat/const';
+import { isDesktop, randomAgentName, REALTIME_USER_TOPICS } from '@lobechat/const';
 import { type AgentContextDocument } from '@lobechat/context-engine';
 import { getHeterogeneousTypeLabel } from '@lobechat/heterogeneous-agents';
 import {
+  type AgentHarnessMode,
   applyHeteroEnvRemovals,
   applySavedHeterogeneousProvidersPatch,
   applyWorkingDirByDevicePatch,
@@ -28,6 +29,7 @@ import {
   type ReplicaSyncResult,
   revalidateReplica,
 } from '@/libs/replica';
+import { SYNC_DEDUPE_MS } from '@/libs/swr/dedupe';
 import { getCacheScope } from '@/libs/swr/useCacheScope';
 import type { AvailableAgentItem, CreateAgentParams, CreateAgentResult } from '@/services/agent';
 import { agentService, AVAILABLE_AGENTS_CONTEXT_QUERY_LIMIT } from '@/services/agent';
@@ -217,6 +219,8 @@ export class AgentSliceActionImpl {
       // reading `agentMap` (title/avatar in the sidebar or header) must not
       // keep showing an agent the viewer lost access to next to the 404.
       isMissing: (incoming) => !incoming,
+      // Not every agent write announces itself, so mounts still re-read, past a short window.
+      live: { fallbackMs: 0, topics: [{ kind: 'user', topic: REALTIME_USER_TOPICS.agents }] },
       // The endpoint returns a complete, authoritative profile: replace the
       // entry instead of patching it, so fields cleared on the server (e.g.
       // `editorData: null`) don't survive from an older local copy. An
@@ -570,6 +574,7 @@ export class AgentSliceActionImpl {
 
   useFetchAgentConfig = (isLogin: boolean | undefined, agentId: string): AgentConfigSyncResult => {
     const sync = this.#config.useSync(agentId ? { agentId } : null, {
+      dedupingInterval: SYNC_DEDUPE_MS.activeWorkflow,
       enabled: isLogin === true && !isChatGroupSessionId(agentId),
       onError: (error: any) => {
         this.#set(
@@ -750,6 +755,7 @@ export class AgentSliceActionImpl {
   ): AgentConfigSyncResult => {
     // The not-found state is settled by the resource effects.
     const sync = this.#config.useSync(agentId ? { agentId } : null, {
+      dedupingInterval: SYNC_DEDUPE_MS.activeWorkflow,
       enabled: isLogin === true && !isChatGroupSessionId(agentId),
     });
 
@@ -1001,10 +1007,19 @@ export class AgentSliceActionImpl {
   };
 
   /** Rejects when the server refuses, and shows nothing before it agreed. */
-  setAgentHarness = async (agentId: string, enabled: boolean): Promise<void> => {
-    const result = await agentService.setAgentHarness(agentId, enabled);
+  setAgentHarness = async (agentId: string, mode: AgentHarnessMode): Promise<void> => {
+    const result = await agentService.setAgentHarness(agentId, mode);
     this.#get().internal_dispatchAgentMap(agentId, {
-      chatConfig: { newTopicHarness: result.enabled ? 'go-v1' : 'legacy' },
+      chatConfig: {
+        harnessForAllTopics: result.mode === 'always-new',
+        newTopicHarness: result.enabled ? 'go-v1' : 'legacy',
+        ...(result.mode !== 'new-topics' && {
+          allTopicsHarnessChange: {
+            at: result.change?.at,
+            to: result.enabled ? 'go-v1' : 'legacy',
+          },
+        }),
+      },
     });
     // It is saved. A failed read leaves the value above in place.
     await this.#get()

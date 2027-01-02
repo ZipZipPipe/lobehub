@@ -14,6 +14,8 @@ export interface RouterRuntimeRequestContext {
    * derive per-request channel options such as a sticky-session header.
    */
   metadata?: Record<string, unknown>;
+  /** Runtime method being invoked (e.g. `chat`, `textToSpeech`, `cloneVoice`). */
+  method?: string;
   model?: string;
   pricingContext?: ModelPricingContext;
 }
@@ -29,6 +31,8 @@ export enum RequestTrigger {
   Bot = 'bot',
   /** Agent builder suggestion chips. */
   BuilderSuggestion = 'builder_suggestion',
+  /** A person's private summary of a Channel conversation. */
+  ChannelSummary = 'channel_summary',
   Chat = 'chat',
   Cli = 'cli',
   /** Context compression summary that replaces older messages in a conversation. */
@@ -262,6 +266,29 @@ export const omitServerSpendOrigin = <T extends Record<string, unknown>>(
   return rest;
 };
 
+/**
+ * Why a run has its engine. Both engines write it in the line `agent.run` that ends a run, so that
+ * runs of the rollout can be compared with those of the same kind that it did not bring. It decides
+ * nothing.
+ */
+export interface RunEngineNote {
+  /**
+   * `draw_hit`: the topic drew with this round, and the share brought it to the Go engine.
+   * `draw_miss`: it drew and stayed on the previous engine. Chance alone tells these two apart, so
+   * they are the runs to compare.
+   * `rollout`: a later round of a topic that a share brought.
+   * `rollout_fallback`: such a round, kept on the previous engine.
+   * `chosen`: somebody chose the Go engine, for the agent or in the topic.
+   */
+  by: 'chosen' | 'draw_hit' | 'draw_miss' | 'rollout' | 'rollout_fallback';
+  /** What kept the round of a `rollout_fallback` off the Go engine. */
+  fallback?: string;
+  /** The share at the time of a draw, from 0 to 100. */
+  percent?: number;
+  /** The share that was drawn against, or that brought the topic. */
+  share?: 'existing-topics' | 'new-topics';
+}
+
 // ******* Runtime Biz Error ******* //
 export const AgentRuntimeErrorType = {
   AgentRuntimeError: 'AgentRuntimeError', // Agent Runtime module runtime error
@@ -365,6 +392,11 @@ export const AgentRuntimeErrorType = {
    * `ProviderBizError`.
    */
   UpstreamMalformedResponse: 'UpstreamMalformedResponse',
+  /**
+   * A gateway between us and Gemini (old LiteLLM and relays copying it) put the
+   * thought signature into the tool call id, which makes the id too long to store.
+   */
+  ToolCallIdEmbedsThoughtSignature: 'ToolCallIdEmbedsThoughtSignature',
   /**
    * Bare upstream HTTP error with no further context (e.g. "400 status code").
    * The residual provider bucket once the richer codes have had their pass.
@@ -570,6 +602,30 @@ export const HETERO_BRAIN_EXEC_RUNTIME = 'hetero-brain-exec-v1';
 export const HETERO_BRAIN_LOCAL_PROXY_RUNTIME = 'hetero-brain-local-proxy-v1';
 
 /**
+ * Device capability of a client whose per-run loopback credential proxy tunnels
+ * upstream provider requests through an account-scoped `egressProxy` (SOCKS5 or
+ * HTTP(S)) while keeping LobeHub telemetry and renewal calls direct. A server
+ * refuses to dispatch a credential with `egressProxy` to a client that does not
+ * advertise it so account traffic never silently leaks over the host's default IP.
+ */
+export const HETERO_BRAIN_EGRESS_PROXY_RUNTIME = 'hetero-brain-egress-proxy-v1';
+
+/**
+ * Device capability of a client whose `lh connect` hosts the per-run loopback
+ * credential proxy for Codex (`codex-chatgpt-local-proxy`): the ChatGPT access
+ * token stays in its memory and Codex reaches it as an `openai-relay` provider.
+ */
+export const HETERO_CODEX_LOCAL_PROXY_RUNTIME = 'hetero-codex-local-proxy-v1';
+
+/**
+ * Device capability of a client whose `lh connect` hosts the per-run loopback
+ * credential proxy for Antigravity (`antigravity-oauth-local-proxy`): the
+ * Google OAuth access token stays in its memory and `agy` reaches Cloud Code
+ * through `CLOUD_CODE_URL` with a placeholder login.
+ */
+export const HETERO_ANTIGRAVITY_LOCAL_PROXY_RUNTIME = 'hetero-antigravity-local-proxy-v1';
+
+/**
  * Device capability of a client that redeems a run's `credentialTicket` with the login of the
  * person who connected it, so the saved keys they allowed reach a run on their own computer. An
  * older client ignores the ticket there, so an agent on it is told a key card would not help.
@@ -594,6 +650,22 @@ export type HeteroBuiltinTools = 'default' | 'none';
 export type HeteroHandToolsMode = 'cloud-sandbox' | 'local-system' | 'none';
 
 /**
+ * Host environment metadata for the Hand device in a Brain-Hand run.
+ * Mirrors the core locations/platform fields injected in co-located runs so the
+ * Brain knows `$HOME`, Desktop/Documents/Downloads, OS, and default shell on
+ * Turn 1 without probing the Hand first.
+ */
+export interface HeteroBrainExecHandSystemInfo {
+  arch?: string;
+  defaultShell?: string;
+  desktopPath?: string;
+  documentsPath?: string;
+  downloadsPath?: string;
+  homePath?: string;
+  platform?: string;
+}
+
+/**
  * Pre-bound Hand target for a Brain-Hand run operating via `lh device exec` and
  * `lh device read|edit|write|cp`. The Brain CLI keeps its native harness in an
  * isolated empty scratch directory and pre-seeds `sessionDevice` with this
@@ -606,6 +678,13 @@ export interface HeteroBrainExecTarget {
   handDeviceId?: string;
   /** Gateway workspace pool of the Hand device (`undefined` for personal devices). */
   handDeviceWorkspaceId?: string;
+  /**
+   * Opaque ticket bound to this operation and Hand device; forwarded on `lh device exec`
+   * so the Hand redeems agent env vars and allowed Vault credentials directly from the server.
+   */
+  handEnvTicket?: string;
+  /** Hand device OS, shell, and known user directories (`homePath`, `desktopPath`, ...). */
+  handSystemInfo?: HeteroBrainExecHandSystemInfo;
   /** Resolved working directory on the Hand device. */
   handWorkingDirectory?: string;
   mode: HeteroHandToolsMode;
@@ -640,6 +719,27 @@ export const isHeteroBuiltinTools = (value: unknown): value is HeteroBuiltinTool
 export const isHeteroHandToolsMode = (value: unknown): value is HeteroHandToolsMode =>
   value === 'local-system' || value === 'cloud-sandbox' || value === 'none';
 
+const HAND_SYSTEM_INFO_STRING_KEYS = [
+  'arch',
+  'defaultShell',
+  'desktopPath',
+  'documentsPath',
+  'downloadsPath',
+  'homePath',
+  'platform',
+] as const;
+
+export const isHeteroBrainExecHandSystemInfo = (
+  value: unknown,
+): value is HeteroBrainExecHandSystemInfo => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const obj = value as Record<string, unknown>;
+  for (const key of HAND_SYSTEM_INFO_STRING_KEYS) {
+    if (obj[key] !== undefined && typeof obj[key] !== 'string') return false;
+  }
+  return true;
+};
+
 export const isHeteroBrainExecTarget = (value: unknown): value is HeteroBrainExecTarget => {
   if (!value || typeof value !== 'object') return false;
   const obj = value as Record<string, unknown>;
@@ -647,6 +747,9 @@ export const isHeteroBrainExecTarget = (value: unknown): value is HeteroBrainExe
   if (obj.deviceName !== undefined && typeof obj.deviceName !== 'string') return false;
   if (obj.handDeviceId !== undefined && typeof obj.handDeviceId !== 'string') return false;
   if (obj.handDeviceWorkspaceId !== undefined && typeof obj.handDeviceWorkspaceId !== 'string')
+    return false;
+  if (obj.handEnvTicket !== undefined && typeof obj.handEnvTicket !== 'string') return false;
+  if (obj.handSystemInfo !== undefined && !isHeteroBrainExecHandSystemInfo(obj.handSystemInfo))
     return false;
   if (obj.handWorkingDirectory !== undefined && typeof obj.handWorkingDirectory !== 'string')
     return false;

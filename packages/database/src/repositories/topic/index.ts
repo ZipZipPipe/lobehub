@@ -3,6 +3,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import type { CreateTopicParams, ModelTimingContext } from '../../models/topic';
 import { agentOperations, messages, topics } from '../../schemas';
 import type { LobeChatDatabase } from '../../type';
+import type { FollowAgentEngine } from '../../utils/agentEngine';
 import { copyMessagesInDatabase } from '../../utils/copyMessagesInDatabase';
 import { idGenerator } from '../../utils/idGenerator';
 import { legacyOperation } from '../../utils/operationSource';
@@ -69,7 +70,7 @@ export class TopicRepository {
   duplicate = (
     topicId: string,
     newTitle?: string,
-    options?: { followAgentEngine?: boolean; upToMessageId?: string },
+    options?: { followAgentEngine?: FollowAgentEngine; upToMessageId?: string },
   ) => duplicateTopic(this.scope, topicId, newTitle, options);
 
   /** Moves topics with their messages and threads to another owned agent atomically. */
@@ -145,19 +146,18 @@ export class TopicRepository {
     edit: {
       content: string;
       editorData?: Record<string, unknown> | null;
-      followAgentEngine?: boolean;
+      followAgentEngine?: FollowAgentEngine;
       title?: string;
     },
   ) => {
     return this.db.transaction(async (tx) => {
       const origin = await readCopySource(tx, this.scope, topicId, edit.followAgentEngine);
       if (!origin) return;
-      const { topic: source, metadata } = origin;
+      const { copiesGo, id, topic: source, metadata } = origin;
 
-      const toGo = metadata.harness === 'go-v1';
-      const rows = await readCopyRows(tx, this.scope, topicId, toGo);
+      const rows = await readCopyRows(tx, this.scope, topicId, copiesGo);
       if (!rows.some((row) => row.id === messageId && row.role === 'user')) return;
-      const keep = toGo ? selectPrefix(rows, messageId) : selectAncestors(rows, messageId);
+      const keep = copiesGo ? selectPrefix(rows, messageId) : selectAncestors(rows, messageId);
 
       // Marks the copy so only this topic's fresh local run replays its history.
       metadata.editedFrom = { messageId, topicId };
@@ -169,7 +169,7 @@ export class TopicRepository {
             {
               agentId: source.agentId,
               groupId: source.groupId,
-              id: idGenerator('topics'),
+              id,
               metadata,
               model: source.model,
               projectId: source.projectId,
@@ -192,7 +192,7 @@ export class TopicRepository {
         childScope: (table) =>
           buildWorkspaceWhere({ userId: this.userId, workspaceId: this.workspaceId }, table),
         executor: tx,
-        goTopicIds: toGo || source.metadata?.harness === 'go-v1' ? [topicId] : undefined,
+        goTopicIds: copiesGo ? [topicId] : undefined,
         groupId: source.groupId,
         messageIdPairs,
         targetIdExpr: sql`${messages.targetId}`,

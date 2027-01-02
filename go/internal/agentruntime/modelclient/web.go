@@ -15,6 +15,7 @@ import (
 	"golang.org/x/net/http/httpproxy"
 
 	"github.com/lobehub/lobehub/go/pkg/modelruntime"
+	"github.com/lobehub/lobehub/go/pkg/shutdown"
 )
 
 // Limits of the TypeScript runtime's fetch and SDKs. The one on a whole
@@ -23,7 +24,13 @@ const (
 	headerTime    = 300 * time.Second
 	idleTime      = 300 * time.Second
 	anthropicTime = 295 * time.Second
+	// requestTime is for the headers of a call with a watch, which alone ends a
+	// silence after them.
+	requestTime = 600 * time.Second
 )
+
+// watchedKey marks the context of a request with a watch.
+type watchedKey struct{}
 
 // web holds the connections of the process.
 type web struct {
@@ -36,6 +43,7 @@ type web struct {
 	// host is the model gateway, inside the deployment's own network.
 	host *http.Client
 
+	// anthropicTime is the configured one. Zero is none.
 	anthropicTime time.Duration
 }
 
@@ -66,7 +74,7 @@ func newWeb(env func(string) (string, bool)) *web {
 	// 0 is for a deployment that serves strangers.
 	private := get("SSRF_ALLOW_PRIVATE_IP_ADDRESS")
 	typed := &policy{allow: allow, deny: linkLocal, allowPrivate: private != "0"}
-	w := &web{open: transport(nil, fetches), azure: transport(nil, through), anthropicTime: anthropicTime}
+	w := &web{open: transport(nil, fetches), azure: transport(nil, through)}
 	direct := transport(typed, nil)
 	w.user, w.userAzure = &guard{policy: typed, direct: direct, open: w.open}, &guard{policy: typed, direct: direct, open: w.azure, proxied: proxied}
 	if fetches != nil {
@@ -74,7 +82,9 @@ func newWeb(env func(string) (string, bool)) *web {
 	}
 	w.media = transport(&policy{allow: allow, allowPrivate: private == "1"}, nil)
 	w.mediaHead = transport(&policy{}, nil)
-	w.host = &http.Client{Transport: transport(nil, nil), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	own := transport(nil, nil)
+	own.IdleConnTimeout = shutdown.KeepIdle
+	w.host = &http.Client{Transport: own, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	if ms, err := strconv.Atoi(get("ANTHROPIC_CLIENT_TIMEOUT")); err == nil && ms > 0 {
 		w.anthropicTime = time.Duration(ms) * time.Millisecond
 	}
@@ -95,16 +105,16 @@ func transport(p *policy, proxy func(*http.Request) (*url.URL, error)) *http.Tra
 
 var crossOrigin = []string{"Authorization", "Proxy-Authorization", "Cookie", "Cookie2"}
 
-// client is how a vendor's library sends. typed is the host of an address a
-// user typed: requests to it are guarded, wherever they are redirected.
-func (w *web) client(kind modelruntime.Client, typed string) *http.Client {
+// client is how a vendor's library sends. Requests to an address a user typed
+// are guarded, wherever they are redirected.
+func (w *web) client(kind modelruntime.Client, guarded bool) *http.Client {
 	trip := w.open
 	switch {
-	case kind == modelruntime.AzureClient && typed != "":
+	case kind == modelruntime.AzureClient && guarded:
 		trip = w.userAzure
 	case kind == modelruntime.AzureClient:
 		trip = w.azure
-	case typed != "":
+	case guarded:
 		trip = w.user
 	}
 	return &http.Client{Transport: trip, CheckRedirect: func(next *http.Request, via []*http.Request) error {
@@ -137,14 +147,29 @@ const (
 	errIdle    = lateError("Body Timeout Error")
 )
 
-// do sends a request and waits for its headers. The caller closes the body.
-func (w *web) do(ctx context.Context, client *http.Client, kind modelruntime.Client, request *http.Request) (*http.Response, error) {
-	limit, idle := headerTime, idleTime
+// headerLimit is how long a request waits for its headers. Zero is no limit.
+func (w *web) headerLimit(ctx context.Context, kind modelruntime.Client) time.Duration {
+	limit := headerTime
 	switch kind {
 	case modelruntime.AnthropicClient:
-		limit = w.anthropicTime
+		if w.anthropicTime > 0 {
+			return w.anthropicTime
+		}
+		limit = anthropicTime
 	case modelruntime.GoogleClient, modelruntime.AWSClient, modelruntime.AzureClient:
-		limit, idle = 0, 0
+		return 0
+	}
+	if ctx.Value(watchedKey{}) != nil {
+		return requestTime
+	}
+	return limit
+}
+
+// do sends a request and waits for its headers. The caller closes the body.
+func (w *web) do(ctx context.Context, client *http.Client, kind modelruntime.Client, request *http.Request) (*http.Response, error) {
+	limit, idle := w.headerLimit(ctx, kind), idleTime
+	if limit == 0 || ctx.Value(watchedKey{}) != nil {
+		idle = 0
 	}
 	if client == w.host {
 		// It may ask several channels first, and gives each the time above.

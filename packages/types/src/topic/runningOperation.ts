@@ -16,6 +16,16 @@ type TopicOperation = {
   /** Notify-based platform type used to select the cancellation protocol. */
   heteroType?: string | null;
   /**
+   * Whether this running heterogeneous operation accepts follow-up messages
+   * mid-run, when known at dispatch or reported on its first `stream_start`.
+   */
+  liveSteer?: boolean;
+  /** Runtime scope dimensions paired with `liveSteer` when persisted to `topic.metadata.heteroLiveSteer`. */
+  steerScope?: {
+    authMode?: string;
+    codexAppServer?: boolean;
+  };
+  /**
    * Serialized lifecycle hooks (onComplete / onError) registered for this run.
    *
    * Persisted so the heterogeneous-agent terminal path can fire them through
@@ -32,6 +42,12 @@ type TopicOperation = {
   hooks?: SerializedAgentHook[];
   operationId: string;
   orchestrationRole?: 'supervisor' | 'member';
+  /**
+   * True while an async managed-device wake is still waiting to come online
+   * before any CLI process has been dispatched. Lets Stop settle the run
+   * without demanding exit confirmation from an offline or unstarted device.
+   */
+  pendingWake?: boolean;
   scope?: string;
   threadId?: string | null;
   turnId?: string;

@@ -6,6 +6,7 @@ import {
   type ToolResult,
   ToolResultSchema,
 } from '@lobechat/proto/agent-runtime/signal';
+import { isRecord } from '@lobechat/utils/object';
 import { and, desc, eq, sql } from 'drizzle-orm';
 
 import { MessageModel } from '@/database/models/message';
@@ -34,12 +35,21 @@ import { findTurn } from './access';
 import { conflictOf } from './client';
 import type { TurnServices } from './services';
 
-type Services = Pick<TurnServices, 'db' | 'signal' | 'store'>;
+type Services = Pick<TurnServices, 'db' | 'signal' | 'stores'>;
 
 /** What proves that a client was given the call it reports on. */
 export interface ClientClaim {
   dispatchId: string;
   grant: string;
+}
+
+/** The end of a command as a gateway reports it. */
+export interface ReportedShellResult extends DeferredShellResult {
+  /**
+   * Set when the engine itself sent the call to the device. The gateway then
+   * knows the call by this ID, and `toolCallId` is not the one of the model.
+   */
+  dispatchId?: string;
 }
 
 const encode = (value: unknown) => (value == null ? '' : JSON.stringify(value));
@@ -124,15 +134,48 @@ async function handOver(
   return true;
 }
 
+/** The card of a call that the engine itself sent to a device. */
+async function findDispatched(
+  db: LobeChatDatabase,
+  { id, topicId, userId }: HostOperation,
+  dispatchId: string,
+) {
+  if (!topicId) return;
+  const [card] = await db
+    .select({
+      id: messages.id,
+      state: messagePlugins.state,
+      toolCallId: messagePlugins.toolCallId,
+    })
+    .from(messages)
+    .innerJoin(messagePlugins, eq(messagePlugins.id, messages.id))
+    .where(
+      and(
+        eq(messages.topicId, topicId),
+        eq(messages.userId, userId),
+        sql`${messages.metadata} ->> 'operationId' = ${id}`,
+        sql`${messages.metadata} #>> '{turnAction,dispatchId}' = ${dispatchId}`,
+        notTrashed(messages.isDeleted),
+      ),
+    )
+    .limit(1);
+  return card;
+}
+
+const isParked = (state: unknown) =>
+  isRecord(state) && isRecord(state.asyncShell) && state.status === 'pending';
+
 /** Whether the engine may still store the card of a command that reported already. */
 async function mayStillWait(
-  { db, store }: Services,
+  { db, stores }: Services,
   turnId: string,
   toolCallId: string,
 ): Promise<DeferredShellWait> {
-  const { status } = await findTurn(db, turnId);
+  const turn = await findTurn(db, turnId);
+  const { status } = turn;
   if (isEnded({ status })) return 'operation_ended';
   if (status !== 'running') return 'no_step_in_flight';
+  const store = stores.storeOf(turn);
   const key: HostKey = `tool:shell-miss:${turnId}:${toolCallId}`;
   await store.setNew(key, String(Date.now()), DEFERRED_SHELL_MISS_TTL_SECONDS * 1000);
   const since = Number((await store.get(key)) ?? Date.now());
@@ -146,12 +189,25 @@ async function mayStillWait(
 export async function completeShell(
   services: Services,
   turnId: string,
-  result: DeferredShellResult,
+  { dispatchId, ...reported }: ReportedShellResult,
   placeholderWait?: AsyncShellResultDeps['placeholderWait'],
 ): Promise<CompleteDeferredShellOutcome> {
   const { db } = services;
   const operation = await findTurn(db, turnId);
   const { userId, workspaceId } = operation;
+  let result = reported;
+  let parkedId: string | undefined;
+  if (dispatchId) {
+    // The model can give two calls the same ID, so there is no other way to find it.
+    const card = await findDispatched(db, operation, dispatchId);
+    if (!card) return { handled: false, reason: 'placeholder_gone' };
+    // Either the call has a result, or the engine does not wait yet. It then asks the
+    // gateway, which keeps the result, as soon as it does. A signal would only wake a
+    // turn that waits for something else by now.
+    if (!isParked(card.state)) return { handled: true, resumed: false };
+    parkedId = card.id;
+    result = { ...reported, toolCallId: card.toolCallId ?? reported.toolCallId };
+  }
   const model = new MessageModel(db, userId, workspaceId ?? undefined, undefined, {
     includeShareVisitor: true,
   });
@@ -195,7 +251,7 @@ export async function completeShell(
         success = controlled.result.success;
         return controlled;
       },
-      findParkedToolMessageId: async () => undefined,
+      findParkedToolMessageId: async () => parkedId,
       messageModel,
       placeholderWait,
       // The engine goes on by itself.

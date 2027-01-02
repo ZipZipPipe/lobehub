@@ -175,7 +175,7 @@ func TestProxyChecksTheName(t *testing.T) {
 	delete(env, "NODE_USE_ENV_PROXY")
 	request, _ := http.NewRequest(http.MethodGet, "http://1.1.1.1", nil)
 	for kind, want := range map[modelruntime.Client]bool{modelruntime.OpenAIClient: false, modelruntime.AzureClient: true} {
-		through := newUpstream(t, Config{}, env).web.client(kind, "").Transport.(*http.Transport).Proxy
+		through := newUpstream(t, Config{}, env).web.client(kind, false).Transport.(*http.Transport).Proxy
 		if got := through != nil; got != want {
 			t.Errorf("client %d uses a proxy: %t", kind, got)
 		} else if got {
@@ -200,7 +200,7 @@ func TestRedirects(t *testing.T) {
 		request, _ := http.NewRequest(http.MethodPost, start.URL, strings.NewReader("{}"))
 		request.Header.Set("Authorization", "Bearer k")
 		request.Header.Set("X-Api-Key", "k")
-		answer, err := w.do(t.Context(), w.client(kind, ""), kind, request)
+		answer, err := w.do(t.Context(), w.client(kind, false), kind, request)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -227,16 +227,16 @@ func TestSilence(t *testing.T) {
 	defer close(release)
 	w := newUpstream(t, Config{}, map[string]string{"ANTHROPIC_CLIENT_TIMEOUT": "30"}).web
 	request, _ := http.NewRequest(http.MethodGet, server.URL+"/headers?key=sk-secret", nil)
-	_, err := w.do(t.Context(), w.client(modelruntime.AnthropicClient, ""), modelruntime.AnthropicClient, request)
+	_, err := w.do(t.Context(), w.client(modelruntime.AnthropicClient, false), modelruntime.AnthropicClient, request)
 	if !errors.Is(err, errHeaders) || strings.Contains(err.Error(), "secret") {
 		t.Errorf("headers: %v", err)
 	}
 	request, _ = http.NewRequest(http.MethodGet, "http://127.0.0.1:1/?key=sk-secret", nil)
-	if _, err = w.do(t.Context(), w.client(modelruntime.OpenAIClient, ""), modelruntime.OpenAIClient, request); err == nil || strings.Contains(err.Error(), "secret") {
+	if _, err = w.do(t.Context(), w.client(modelruntime.OpenAIClient, false), modelruntime.OpenAIClient, request); err == nil || strings.Contains(err.Error(), "secret") {
 		t.Errorf("refused: %v", err)
 	}
 	request, _ = http.NewRequest(http.MethodGet, server.URL+"/body", nil)
-	answer, err := w.do(t.Context(), w.client(modelruntime.OpenAIClient, ""), modelruntime.OpenAIClient, request)
+	answer, err := w.do(t.Context(), w.client(modelruntime.OpenAIClient, false), modelruntime.OpenAIClient, request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,6 +245,30 @@ func TestSilence(t *testing.T) {
 		t.Errorf("body: %q %v", text, err)
 	}
 	_ = answer.Body.Close()
+}
+
+// The limit of a silent connection starts anew with every byte.
+func TestCommentsKeepTheConnection(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, _ *http.Request) {
+		for range 15 {
+			_, _ = io.WriteString(out, ": keepalive\n")
+			_ = http.NewResponseController(out).Flush()
+			time.Sleep(40 * time.Millisecond)
+		}
+		_, _ = io.WriteString(out, "end")
+	}))
+	defer server.Close()
+	w := newUpstream(t, Config{}, nil).web
+	request, _ := http.NewRequest(http.MethodGet, server.URL, nil)
+	answer, err := w.do(t.Context(), w.client(modelruntime.OpenAIClient, false), modelruntime.OpenAIClient, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = answer.Body.Close() }()
+	answer.Body.(*patientBody).limit = 300 * time.Millisecond
+	if text, err := io.ReadAll(answer.Body); err != nil || !strings.HasSuffix(string(text), "end") {
+		t.Errorf("%q %v", text, err)
+	}
 }
 
 func TestStoppedMidStream(t *testing.T) {
@@ -275,6 +299,42 @@ func TestTheHostHasNoImpliedPort(t *testing.T) {
 		failureOf(t, err)
 		if w.said[0].host != want {
 			t.Errorf("%s is asked as %s, want %s", base, w.said[0].host, want)
+		}
+	}
+}
+
+// A watch ends a silence later than a connection would, so it has to be the only one.
+func TestWatchedRequestHasOnlyTheWatch(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer server.Close()
+	w := newUpstream(t, Config{}, nil).web
+	for _, kind := range []modelruntime.Client{modelruntime.OpenAIClient, modelruntime.AnthropicClient} {
+		for watched, want := range map[bool]time.Duration{false: idleTime, true: 0} {
+			ctx := t.Context()
+			if watched {
+				ctx = context.WithValue(ctx, watchedKey{}, true)
+			}
+			if limit := w.headerLimit(ctx, kind); watched && limit != requestTime || !watched && limit >= requestTime {
+				t.Errorf("client %d, watched %v: headers within %s", kind, watched, limit)
+			}
+			request, _ := http.NewRequest(http.MethodGet, server.URL, nil)
+			answer, err := w.do(ctx, w.client(kind, false), kind, request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = answer.Body.Close()
+			if idle := answer.Body.(*patientBody).limit; idle != want {
+				t.Errorf("client %d, watched %v: silence of %s", kind, watched, idle)
+			}
+		}
+	}
+	// A configured time stays, also when it is the same as one of the defaults.
+	for configured, want := range map[string]time.Duration{
+		"60000": time.Minute, "295000": anthropicTime, "300000": headerTime, "soon": requestTime,
+	} {
+		w := newUpstream(t, Config{}, map[string]string{"ANTHROPIC_CLIENT_TIMEOUT": configured}).web
+		if limit := w.headerLimit(context.WithValue(t.Context(), watchedKey{}, true), modelruntime.AnthropicClient); limit != want {
+			t.Errorf("configured %s: %s", configured, limit)
 		}
 	}
 }

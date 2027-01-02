@@ -2,6 +2,7 @@ import { BUILTIN_AGENT_SLUGS } from '@lobechat/builtin-agents';
 import { INBOX_SESSION_ID, isHeterogeneousAgentModelId } from '@lobechat/const';
 import {
   type AgentHarness,
+  type AgentHarnessMode,
   type AgentPluginEntry,
   applyHeteroEnvRemovals,
   applySavedHeterogeneousProvidersPatch,
@@ -94,6 +95,9 @@ const assertNoAgentBuilderProtectedFields = (data: Record<string, unknown>) => {
  */
 const IMMUTABLE_AGENT_FIELDS = [
   'createdAt',
+  // Who created the agent is recorded once, by the server.
+  'createdByAgentId',
+  'createdByOperationId',
   'id',
   // Folder placement is shared state and has its own validated path
   // (`updateSessionGroupId`), which checks the target is visible in scope and
@@ -215,33 +219,65 @@ const writeAgent = async (
   });
 };
 
+/** Whether new topics alone use the Go engine already: the only option that cannot be chosen again. */
+const isForNewTopics = sql<boolean>`(coalesce(${agents.chatConfig}->>'newTopicHarness', '') = 'go-v1'
+  and coalesce(${agents.chatConfig}->>'harnessForAllTopics', '') <> 'true')`;
+
 /**
- * Choose the engine of this agent's new topics. The only write of this setting: it is kept
- * apart from the rest of the config, which clients send back as a whole. Returns nothing when
- * the agent is set that way already.
+ * Choose which engine the topics of an agent use, and record who did.
+ *
+ * An "always" option also counts for the topics that exist, and the latest choice wins, so choosing
+ * the same one again is a change: topics that were switched by themselves since follow it again.
+ * With `restate: false` only another engine for new topics is one: that is how somebody asks who
+ * only knows on and off. Turning off an agent nobody chose for is one too, because it takes the
+ * agent out of the rollout, see `isUndecidedTopic`.
+ * `new-topics` keeps what the agent last said about all of its topics. An agent turned off before
+ * there were three options says it with the time of that change.
+ *
+ * Returns nothing when nothing changed.
  */
-export const setNewTopicHarness = async (
+export const setHarnessMode = async (
   ctx: AgentModelContext,
   agentId: string,
-  harness: AgentHarness,
+  mode: AgentHarnessMode,
   change: HarnessChange,
-) =>
-  ctx.db
+  { restate = true }: { restate?: boolean } = {},
+) => {
+  const harness: AgentHarness = mode === 'always-old' ? 'legacy' : 'go-v1';
+  const next = {
+    newTopicHarness: harness,
+    newTopicHarnessChange: change,
+    ...(mode === 'always-new' && { harnessForAllTopics: true }),
+    ...(mode !== 'new-topics' && { allTopicsHarnessChange: { at: change.at, to: harness } }),
+  };
+  const stored = sql`coalesce(nullif(${agents.chatConfig}, 'null'::jsonb), '{}'::jsonb)`;
+  const kept =
+    mode === 'new-topics'
+      ? sql`case when ${stored}->>'newTopicHarness' = 'legacy'
+            and not jsonb_exists(${stored}, 'allTopicsHarnessChange')
+          then jsonb_build_object('allTopicsHarnessChange', jsonb_strip_nulls(jsonb_build_object(
+            'at', ${stored}->'newTopicHarnessChange'->'at', 'to', 'legacy')))
+          else '{}'::jsonb end`
+      : sql`'{}'::jsonb`;
+  return ctx.db
     .update(agents)
     .set({
-      chatConfig: sql`coalesce(nullif(${agents.chatConfig}, 'null'::jsonb), '{}'::jsonb) || ${JSON.stringify(
-        { newTopicHarness: harness, newTopicHarnessChange: change },
-      )}::jsonb`,
+      chatConfig: sql`(${stored} - 'harnessForAllTopics') || ${kept} || ${JSON.stringify(next)}::jsonb`,
       updatedAt: new Date(),
     })
     .where(
       and(
         eq(agents.id, agentId),
         ctx.ownership(),
-        sql`coalesce(${agents.chatConfig}->>'newTopicHarness', 'legacy') <> ${harness}`,
+        restate
+          ? mode === 'new-topics'
+            ? sql`not ${isForNewTopics}`
+            : undefined
+          : sql`coalesce(${agents.chatConfig}->>'newTopicHarness', '') <> ${harness}`,
       ),
     )
     .returning();
+};
 
 /**
  * Tells `onAgentRenamed` about a committed write that changed `name`, `title`, `avatar`, the gender
