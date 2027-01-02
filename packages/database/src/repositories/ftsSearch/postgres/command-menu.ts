@@ -293,6 +293,16 @@ export async function searchMessages(
   const preparedQuery = dialect.prepare(query);
   const score = dialect.score(messages.id, MESSAGE_FIELDS, preparedQuery);
 
+  // Topic-less messages already pass all four checks. Keeping them in one OR branch
+  // prevents PostgreSQL from pulling NOT EXISTS up into anti-joins above the
+  // ParadeDB scan, where score() fails. Apply exclusions before the candidate limit.
+  const visibleTopic = and(
+    notShareVisitorMessage(),
+    notChannelTopicRef(messages.topicId),
+    notHiddenSystemTopicRef(messages.topicId),
+    notAutomatedPromptMessageRef(messages.role, messages.topicId),
+  );
+
   const hits = db
     .select({
       agentId: messages.agentId,
@@ -315,12 +325,7 @@ export async function searchMessages(
       and(
         context.scanScopeWhere(messages),
         ne(messages.role, 'tool'),
-        // Twin of the topics guard: visitor messages inherit the creator's
-        // userId and are only identifiable through their parent topic.
-        notShareVisitorMessage(),
-        notChannelTopicRef(messages.topicId),
-        notHiddenSystemTopicRef(messages.topicId),
-        notAutomatedPromptMessageRef(messages.role, messages.topicId),
+        dialect.isolatesScoredScan ? or(isNull(messages.topicId), visibleTopic) : visibleTopic,
         agentId && !context.liftsAgentFilter ? eq(messages.agentId, agentId) : undefined,
         timeRangeWhere(messages, timeRange),
         dialect.match(MESSAGE_FIELDS, preparedQuery),
